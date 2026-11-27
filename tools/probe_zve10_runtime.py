@@ -497,9 +497,21 @@ def cmd_stage_tmp(so_path: str) -> int:
         print("[失败] 本地共享库未通过 ELF/ABI 校验，已终止上传。")
         return abi_rc
 
+    print("[1/2] 解除旧目标文件链接并清理上次失败的临时文件...")
+    removed = run_cam(["sh",
+                       "rm -f /tmp/libzve10plugin.so /tmp/libzve10plugin.so.* /tmp/zve10plugin.log "
+                       "/tmp/.libzve10plugin.so.zvp_tmp_* /tmp/jiritsu/_zvp_stage_* /tmp/jiritsu/_zvp_pull_*; "
+                       ": > /tmp/kikilog.dat 2>/dev/null || true; "
+                       "echo '--- /tmp after cleanup ---'; busybox df -h /tmp 2>/dev/null || true; "
+                       "ls -lah /tmp 2>/dev/null | busybox tail -n 30 || true"])
+    print(removed.stdout)
+    if removed.returncode != 0:
+        print(removed.stderr)
+        return removed.returncode
+
     with open(so_path, "rb") as f:
         sha = hashlib.sha256(f.read()).hexdigest()
-    print(f"通过 Jiritsu (/tmp/jiritsu 中转) 上传 {so_path} ({os.path.getsize(so_path)} B, sha256={sha[:16]}...) -> {REMOTE_TMP_SO} ...")
+    print(f"[2/2] 通过 Jiritsu (/tmp/jiritsu 中转) 上传 {so_path} ({os.path.getsize(so_path)} B, sha256={sha[:16]}...) -> {REMOTE_TMP_SO} ...")
     try:
         stage_push_file(so_path, REMOTE_TMP_SO, file_mode="0755")
         run_cam(["sh", f"rm -f {REMOTE_LOG_PATH}"], timeout=20.0)
