@@ -92,6 +92,14 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 > [!NOTE]
 > **Formatting the SD card erases custom shutter sounds.** To keep them across formatting or card swaps, copy the WAV files to the camera's persistent internal folder `/tmp/zvp_sounds/` as well (`/tmp` is the persistent nflasha10 partition and survives reboots; the plugin scans the SD `SOUNDS` folders first, then this internal folder, and de-duplicates by filename with the SD copy taking priority).
 
+**Persist to the camera's internal storage**: connect the camera over USB (Mass Storage mode) and run from the repository root:
+
+```bash
+uv run python tools/persist_zve10_sounds.py path/to/your-sounds/*.wav
+```
+
+The tool validates WAV format, size, and duration first, then writes to `/tmp/zvp_sounds/` via `cam.py put`; on firmware 2.03 where `0xFF01` writes are restricted, add `--staging` to use the Jiritsu staging flow. Add `--dry-run` to validate without connecting the camera.
+
 > [!TIP]
 > **Audio Requirements**: Use standard **uncompressed PCM WAV** files (`8/16/24/32-bit`, mono or stereo, `8000–192000 Hz`). Keep each file **under 1 MB and 5 seconds** (`0.1s – 1.5s` works best for continuous shooting).
 

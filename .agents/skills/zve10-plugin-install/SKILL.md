@@ -166,6 +166,7 @@ uv run python tools/probe_zve10_runtime.py --reboot; if ($LASTEXITCODE -eq 0) { 
 
 - **自定义快门音**：将 `assets/sounds/` 中的 `.WAV` 文件复制到 SD 卡 `/PRIVATE/M4ROOT/GENERAL/SOUNDS/` 目录下。
 - **自定义 LUT 滤镜包**：将 `ZVLOOK01` 格式的 `.bin` 滤镜包复制到 SD 卡 `/ZVC/` 或 `/PRIVATE/SONY/PRO/LUT/` 目录下，在插件「滤镜」页点击顶栏 `SD导入` 图标即可热加载。
+- **持久化音效到相机内部（可选）**：`uv run python tools/persist_zve10_sounds.py <wav...>`。工具会先做本地 WAV 格式/大小/时长校验，再通过 `cam.py put` 写入 `/tmp/zvp_sounds/`；仅支持该固定目录，避免误写系统文件。固件 2.03 如遇 `0xFF01` 写入限制，加 `--staging` 走 `/tmp/jiritsu` 中转 + 原子 `mv` + 字节数回读校验。加 `--dry-run` 只校验、不连接相机。
 
 > **SD 卡格式化提示**：格式化 SD 卡会清空 `SOUNDS` 与 `ZVC` 目录。若希望自定义音效在格式化/换卡后仍保留，可将 WAV 同时放入相机内部持久目录 `/tmp/zvp_sounds/`（`/tmp` 为 nflasha10 持久分区，重启不丢；插件扫描顺序为 SD `SOUNDS` → `/tmp/zvp_sounds`，同名文件以 SD 优先）。LUT 包经「SD导入」后会写入相机内部 `/setting/zvc/`，格式化 SD 不会删除已导入的 LUT。
 
