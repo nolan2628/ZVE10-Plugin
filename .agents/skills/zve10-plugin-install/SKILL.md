@@ -23,6 +23,14 @@ description: >-
    - 相机菜单：`设置 (Setup) -> USB 连接模式 -> 大容量存储 (Mass Storage)`；
    - 通过数据线直连电脑（避免使用不稳定扩展坞）；
    - **Windows 首次使用驱动（Zadig `libusbK`）**：如果 `--check` 检测不到设备，请先引导用户下载 [`zadig-2.9.exe`](https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe)，连接相机后在 Zadig 中勾选 `Options -> List All Devices`，分别对相机 **大容量存储 (`054C:0D95`)** 与 **Sony 服务模式 (`054C:0336`)** **安装 `libusbK` 版本驱动**（切勿使用 MTP / PC 遥控模式 `0x0994`）；
+   - **Linux 宿主机 USB 权限**：若 `--check` 提示「设备被非 libusb 驱动占用」或无法打开设备，请确认当前用户属于 `plugdev` 组，并添加 udev 规则后重新插拔相机：
+     ```bash
+     sudo tee /etc/udev/rules.d/99-sony-zve10-libusb.rules >/dev/null <<'EOF'
+     SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="0d95", MODE="0660", GROUP="plugdev"
+     SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="0336", MODE="0660", GROUP="plugdev"
+     EOF
+     sudo udevadm control --reload-rules && sudo udevadm trigger
+     ```
    - **务必提前告知用户**：连接 USB 后相机屏幕出现 **「请检查所连接的设备」** 属于**正常现象，绝对不能拔掉数据线**，保持连接即可。
 3. **宿主机工具依赖**：
    - 必须已安装 [`uv`](https://docs.astral.sh/uv/)；
@@ -159,6 +167,8 @@ uv run python tools/probe_zve10_runtime.py --reboot; if ($LASTEXITCODE -eq 0) { 
 - **自定义快门音**：将 `assets/sounds/` 中的 `.WAV` 文件复制到 SD 卡 `/PRIVATE/M4ROOT/GENERAL/SOUNDS/` 目录下。
 - **自定义 LUT 滤镜包**：将 `ZVLOOK01` 格式的 `.bin` 滤镜包复制到 SD 卡 `/ZVC/` 或 `/PRIVATE/SONY/PRO/LUT/` 目录下，在插件「滤镜」页点击顶栏 `SD导入` 图标即可热加载。
 
+> **SD 卡格式化提示**：格式化 SD 卡会清空 `SOUNDS` 与 `ZVC` 目录。若希望自定义音效在格式化/换卡后仍保留，可将 WAV 同时放入相机内部持久目录 `/tmp/zvp_sounds/`（`/tmp` 为 nflasha10 持久分区，重启不丢；插件扫描顺序为 SD `SOUNDS` → `/tmp/zvp_sounds`，同名文件以 SD 优先）。LUT 包经「SD导入」后会写入相机内部 `/setting/zvc/`，格式化 SD 不会删除已导入的 LUT。
+
 ---
 
 ## 4. 故障排查与彻底恢复原厂（卸载）
@@ -190,6 +200,9 @@ uv run python tools/probe_zve10_runtime.py --reboot; if ($LASTEXITCODE -eq 0) { 
 - **日志显示 `卡控门禁拦截启动`**：
   - `DISABLED_NO_CARD`：请插入 SD 卡后再开机；
   - `DISABLED_KILL_FILE`：SD 卡根目录或 `/tmp/` 存在 `ZVP_OFF` 文件，删除后重启即可恢复。
+- **`lsusb` 显示 `054c:0994`（HID/电脑遥控）而不是 `054c:0d95`**：
+  - 相机不在大容量存储模式，或 USB 服务会话（`cam.py` / `probe_zve10_runtime.py`）结束后落到 HID 模式；请在相机菜单切回「大容量存储 (Mass Storage)」并重新插拔 USB。
+  - 该模式下相机不能正常拍照；测试快门音等功能前请拔掉 USB 数据线。
 - **菜单按键无反应或触控错位**：
   - 检查是否在 `设置与安全` 中把 C1 改为了 `长按 >=500ms`（需长按 C1 半秒）；
   - 可在 `设置与安全` 中连续两次点击 `安全复位 (全量恢复默认)` 一键重置。

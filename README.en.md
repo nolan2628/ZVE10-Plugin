@@ -89,6 +89,9 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
    ```
 3. Insert the card, turn on the camera, and open **Shutter Sound** in the plugin menu to select, preview, and enable it. Turn on **Shooting Mini Widget** if you want quick switching right from the shooting screen.
 
+> [!NOTE]
+> **Formatting the SD card erases custom shutter sounds.** To keep them across formatting or card swaps, copy the WAV files to the camera's persistent internal folder `/tmp/zvp_sounds/` as well (`/tmp` is the persistent nflasha10 partition and survives reboots; the plugin scans the SD `SOUNDS` folders first, then this internal folder, and de-duplicates by filename with the SD copy taking priority).
+
 > [!TIP]
 > **Audio Requirements**: Use standard **uncompressed PCM WAV** files (`8/16/24/32-bit`, mono or stereo, `8000–192000 Hz`). Keep each file **under 1 MB and 5 seconds** (`0.1s – 1.5s` works best for continuous shooting).
 
@@ -99,6 +102,9 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
    /PRIVATE/SONY/PRO/LUT/
    ```
 2. Open the **Filter (滤镜)** tab in the plugin menu and tap the **SD Import icon** on the far right of the top bar to scan, validate, and hot-load custom bundles, or switch between **内置默认 (18 looks)** and **内置富士12 (12 looks)** at the bottom of the list anytime.
+
+> [!NOTE]
+> Bundles loaded through **SD Import** are saved to the camera's internal `/setting/zvc/`, so **formatting the SD card does not remove LUTs that were already imported**. The `ZVLOOK01` source bundle on the SD card is erased and only needs to be copied again if you want to re-import it.
 
 ### 4. Native Stock Menu & Fn Touch Control
 - Whenever the plugin overlay is hidden, you can directly touch and swipe the stock **MENU** (tabs, page dots, horizontal swipe paging, rows, level-2 popups) and **Fn** 2×6 quick tiles.

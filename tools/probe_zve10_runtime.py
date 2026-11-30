@@ -168,6 +168,13 @@ def print_usb_diagnostics(output_text: str) -> None:
     print("  - Windows 用户请确认以下两个 USB PID 均已在 Zadig 中安装 libusbK 驱动（可勾选 Options -> List All Devices 查看）：")
     print("      1) Sony MSC 大容量存储模式: VID 054C / PID 0D95")
     print("      2) Sony 服务模式 (Senser):   VID 054C / PID 0336  <-- 切入服务模式后常会切到此 PID，若尚未装 libusbK 会报找不到设备或超时")
+    if os.name != "nt":
+        print("  - Linux 用户若提示设备被占用或权限不足，请添加以下 udev 规则后重新插拔相机：")
+        print('      SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="0d95", MODE="0660", GROUP="plugdev"')
+        print('      SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="0336", MODE="0660", GROUP="plugdev"')
+        print("    然后执行: sudo udevadm control --reload-rules && sudo udevadm trigger")
+        print("    （当前用户需属于 plugdev 组；否则请把 GROUP 改为当前用户所在组）")
+    print("  - 若 lsusb 显示 054c:0994（HID/电脑遥控）而不是 054c:0d95，请在相机菜单切回 [大容量存储 (Mass Storage)] 并重新插拔 USB。")
     print("  - 若之前并发运行过 USB 命令导致通道卡死，请断电/重新插拔相机电池后再重试。")
 
 
