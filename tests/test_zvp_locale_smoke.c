@@ -53,7 +53,11 @@ int main(void)
     /* 3. WiFi 5G & Recovery */
     zvp_wifi5g_ctx_t wifi;
     zvp_wifi5g_init(&wifi, NULL);
+#ifdef ZVP_LANG_VI
+    assert(strcmp(wifi.last_msg, "Chờ (2.4GHz gốc)") == 0);
+#else
     assert(strcmp(wifi.last_msg, "Standby (Stock 2.4GHz)") == 0);
+#endif
     assert(!has_cjk_utf8(wifi.last_msg));
 
     zvp_recovery_ctx_t rec;
@@ -66,8 +70,8 @@ int main(void)
     snprintf(sm.override_dir, sizeof(sm.override_dir), "/tmp/nonexistent_zvp_en_dir");
     zvp_sound_scan(&sm);
     assert(sm.count >= 2u);
-    assert(strcmp(sm.items[0].name, "Built-in: Suha") == 0);
-    assert(strcmp(sm.items[1].name, "Built-in: BurstKing") == 0);
+    assert(strcmp(sm.items[0].name, ZVP_TR("", "Built-in: Suha", "Có sẵn: Suha")) == 0);
+    assert(strcmp(sm.items[1].name, ZVP_TR("", "Built-in: BurstKing", "Có sẵn: BurstKing")) == 0);
     assert(!has_cjk_utf8(sm.last_source_label));
 
     /* 5. LUT */
@@ -79,7 +83,7 @@ int main(void)
     lops.fuji12_bundle_data = g_zvp_lut_fuji12_bundle_blob;
     lops.fuji12_bundle_len = ZVP_LUT_G_ZVP_LUT_FUJI12_BUNDLE_BLOB_SIZE;
     zvp_lut_init(&lut, &lops);
-    assert(strcmp(lut.look_names[0], "LUT OFF (Stock)") == 0);
+    assert(strcmp(lut.look_names[0], ZVP_TR("", "LUT OFF (Stock)", "Tắt LUT (màu gốc)")) == 0);
     assert(!has_cjk_utf8(lut.last_msg));
     assert(zvp_lut_load_bundle_and_cfg(&lut) == 0);
     assert(!has_cjk_utf8(lut.last_msg));
@@ -95,18 +99,18 @@ int main(void)
     /* 6. cRAW */
     zvp_craw_ctx_t craw;
     zvp_craw_init(&craw, NULL);
-    assert(strcmp(craw.status_msg, "OFF (Safe Bypass)") == 0);
+    assert(strcmp(craw.status_msg, ZVP_TR("", "OFF (Safe Bypass)", "Tắt (chế độ an toàn)")) == 0);
     assert(!has_cjk_utf8(craw.status_msg));
 
     /* 7. Palette & UI i18n check */
     zvp_palette_ctx_t pal;
     zvp_palette_init(&pal);
     assert(!pal.enabled && pal.mode == ZVP_PALETTE_MODE_STYLE);
-    assert(!has_cjk_utf8(ZVP_TR("取景调色盘悬浮窗", "Live Color Pad")));
-    assert(!has_cjk_utf8(ZVP_TR("调色盘", "Style")));
-    assert(!has_cjk_utf8(ZVP_TR("白平衡", "WB")));
-    assert(!has_cjk_utf8(ZVP_TR("原厂", "Stock")));
+    assert(!has_cjk_utf8(ZVP_TR("取景调色盘悬浮窗", "Live Color Pad", "Bảng chỉnh màu")));
+    assert(!has_cjk_utf8(ZVP_TR("调色盘", "Style", "Tông")));
+    assert(!has_cjk_utf8(ZVP_TR("白平衡", "WB", "WB")));
+    assert(!has_cjk_utf8(ZVP_TR("原厂", "Stock", "Gốc")));
 
-    printf("[PASS] test_zvp_en_smoke passed all ZVP_LANG_EN=1 assertions\n");
+    printf("[PASS] locale smoke tests passed\n");
     return 0;
 }
