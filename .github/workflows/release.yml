@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish (for example v0.1)'
+        required: true
+      draft:
+        description: 'Create as a draft release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout release tag
+        run: git checkout "${{ steps.tag.outputs.tag }}"
+
+      - name: Verify prebuilt ABI
+        run: |
+          python3 -m venv /tmp/zvp-venv
+          /tmp/zvp-venv/bin/pip install --quiet pyelftools
+          /tmp/zvp-venv/bin/python tools/verify_elf_abi.py prebuilt/libzve10plugin.so
+          /tmp/zvp-venv/bin/python tools/verify_elf_abi.py prebuilt/libzve10plugin-en.so
+
+      - name: Prepare release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp prebuilt/libzve10plugin.so prebuilt/libzve10plugin-en.so release-assets/
+          cd release-assets
+          sha256sum libzve10plugin.so libzve10plugin-en.so > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.tag.outputs.tag }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release-assets/* --clobber
+            exit 0
+          fi
+          args=(--title "$tag" --generate-notes)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.draft }}" = "true" ]; then
+            args+=(--draft)
+          fi
+          gh release create "$tag" release-assets/* "${args[@]}"
