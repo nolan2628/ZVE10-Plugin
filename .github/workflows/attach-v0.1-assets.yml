@@ -1,0 +1,84 @@
+name: Attach v0.1 release assets
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - .github/workflows/attach-v0.1-assets.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp prebuilt/libzve10plugin.so release-assets/
+          cp prebuilt/libzve10plugin-en.so release-assets/
+          gh api repos/${GITHUB_REPOSITORY}/releases/tags/v0.1 --jq .body > release-assets/INSTALL.md
+          cat > release-assets/SOURCE_MANIFEST.txt <<'EOF'
+          ZVE10-Plugin v0.1 (test release) source manifest
+          ================================================
+
+          Release repository (fork):
+            https://github.com/sunlianqiang/ZVE10-Plugin
+
+          Tag:
+            v0.1
+
+          Main commit:
+            4e1413f686851340d2f926dd991636150378baa5
+            chore: 更新中英文预编译插件产物 (#46)
+
+          Submodules (pinned by the main commit):
+            third_party/camtool
+              URL:    https://github.com/nolan2628/Sony-ZVE-10-Camtool.git
+              commit: 8b5db24a606c5cf62ac6eba613424babdbbb2b6e
+            third_party/pmca
+              URL:    https://github.com/ma1co/Sony-PMCA-RE.git
+              commit: a82f5baaa8e9c3d9f28f94699e860fb2e48cc8e0
+            third_party/lvgl
+              URL:    https://github.com/lvgl/lvgl.git
+              commit: 7f07a129e8d77f4984fff8e623fd5be18ff42e74
+              note:   only required when rebuilding the plugin from source
+
+          How to obtain the corresponding source:
+            git clone --branch v0.1 https://github.com/sunlianqiang/ZVE10-Plugin.git
+            cd ZVE10-Plugin
+            git submodule update --init third_party/camtool third_party/pmca
+            # rebuilding only:
+            git submodule update --init third_party/lvgl
+
+          The GitHub-generated "Source code (zip/tar.gz)" archive for the v0.1 tag
+          contains the main repository at the commit above. Submodule contents are
+          not embedded in that archive; use the URLs and commit IDs above to fetch
+          the exact corresponding source.
+
+          License: GNU GPLv3 for original project code and documentation.
+          Third-party components follow their own licenses; see LICENSE and
+          THIRD_PARTY_LICENSES.md in the repository.
+          EOF
+          cd release-assets
+          sha256sum libzve10plugin.so libzve10plugin-en.so INSTALL.md SOURCE_MANIFEST.txt > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload assets to v0.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload v0.1 \
+            release-assets/libzve10plugin.so \
+            release-assets/libzve10plugin-en.so \
+            release-assets/INSTALL.md \
+            release-assets/SOURCE_MANIFEST.txt \
+            release-assets/SHA256SUMS.txt \
+            --clobber
