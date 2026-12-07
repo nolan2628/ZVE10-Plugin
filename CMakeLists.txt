@@ -32,6 +32,12 @@ set(ZVP_LOGIC_SOURCES
 
 # 相机端完整运行时注入库 libzve10plugin.so（仅在完整构建时编译 LVGL）
 if(NOT ZVP_BUILD_HOST_TESTS)
+    # 相机端 .so 只支持 GNU 工具链 (arm-linux-gnueabi-gcc)。zig cc / clang+LLD 产物能通过 verify_elf_abi
+    # 之前的检查却会让相机 ld.so 在 zvp_boot_guard 生效前崩溃 (#59)，所以在配置阶段直接拒绝。
+    if(NOT CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "相机端构建仅支持 arm-linux-gnueabi-gcc (当前: ${CMAKE_C_COMPILER_ID}, ${CMAKE_C_COMPILER})。"
+                            "不要使用 zig cc / clang / LLD，详见 issue #59。")
+    endif()
     set(LV_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h" CACHE PATH "" FORCE)
     set(LV_CONF_BUILD_DISABLE_THORVG_INTERNAL ON CACHE BOOL "" FORCE)
     set(LV_CONF_BUILD_DISABLE_EXAMPLES ON CACHE BOOL "" FORCE)

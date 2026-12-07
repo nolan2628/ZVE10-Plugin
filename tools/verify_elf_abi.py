@@ -5,6 +5,9 @@
 2. e_flags 为 EABI5 且绝不包含 EF_ARM_ABI_FLOAT_HARD (0x400)
 3. 无非法 GLIBC >= 2.12 符号依赖（目标板最高 glibc 2.11.2）
 4. 无可读可写且不可写入的异常 .dynamic 或 RWX 段
+5. PT_TLS / PT_GNU_RELRO 必须落在已映射的 PT_LOAD 内（LLD 默认布局会把它们放进未映射间隙）
+6. 不得带 DF_BIND_NOW / DF_1_NOW（立即绑定）与重复的未定义动态符号
+   第 5、6 项为 #59 中 zig cc / LLD 产物的实测差异；已验证可用的 GNU ld 产物均不具备这些特征。
 """
 import sys
 import re
@@ -71,6 +74,25 @@ def main() -> int:
             if not in_rw:
                 errors.append(".dynamic 未落在可写 (PF_W) PT_LOAD 段中")
 
+        # 检查 PT_TLS / PT_GNU_RELRO 是否落在已映射 PT_LOAD 内（#59）
+        loads = [(sg["p_vaddr"], sg["p_vaddr"] + sg["p_memsz"])
+                 for sg in elf.iter_segments() if sg["p_type"] == "PT_LOAD"]
+        for sg in elf.iter_segments():
+            if sg["p_type"] in ("PT_TLS", "PT_GNU_RELRO"):
+                start, end = sg["p_vaddr"], sg["p_vaddr"] + sg["p_memsz"]
+                if not any(a <= start and end <= b for a, b in loads):
+                    errors.append(
+                        f"{sg['p_type']} [0x{start:x}, 0x{end:x}) 未完整落在任何 PT_LOAD 内"
+                        "（疑似 LLD 默认 max-page-size 布局，参见 #59）；请改用 arm-linux-gnueabi-gcc 重新编译"
+                    )
+
+        # 检查立即绑定标志（DF_BIND_NOW=0x8 / DF_1_NOW=0x1，#59）
+        if dyn_sec:
+            for tag in dyn_sec.iter_tags():
+                t, v = tag.entry.d_tag, tag.entry.d_val
+                if t == "DT_BIND_NOW" or (t == "DT_FLAGS" and v & 0x8) or (t == "DT_FLAGS_1" and v & 0x1):
+                    errors.append(f"检测到立即绑定标志 {t}=0x{v:x}（相机 glibc 2.11.2 需要延迟绑定，参见 #59）")
+
         # 检查 GLIBC 符号版本要求
         verneed = elf.get_section_by_name(".gnu.version_r")
         high_vers = []
@@ -98,6 +120,9 @@ def main() -> int:
             for s in dynsym.iter_symbols():
                 if s["st_shndx"] == "SHN_UNDEF" and s.name:
                     undef.append(s.name)
+            dup = sorted({n for n in undef if undef.count(n) > 1})
+            if dup:
+                errors.append(f".dynsym 中存在重复的未定义符号: {dup}（参见 #59）")
 
         print(f"[信息] 文件: {so_path}")
         print(f"[信息] e_flags: 0x{eflags:08x}")

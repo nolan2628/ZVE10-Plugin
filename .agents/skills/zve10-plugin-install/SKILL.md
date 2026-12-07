@@ -92,6 +92,8 @@ description: >-
    cmake -S . -B build-arm-en -DCMAKE_TOOLCHAIN_FILE=cmake/zve10_arm_soft.cmake -DZVP_LANG_EN=ON
    cmake --build build-arm-en -j
    ```
+   > 只支持 `arm-linux-gnueabi-gcc`。用 `zig cc` / clang / LLD 构建的 `.so` 可能让相机 `ld.so` 在 `zvp_boot_guard` 生效前崩溃并导致黑屏（见 issue #59）；`CMakeLists.txt` 会拒绝非 GNU 编译器，`verify_elf_abi.py` 也会拒绝其产物。
+
    然后对对应构建产物执行校验：
    ```powershell
    uv run --with pyelftools python tools/verify_elf_abi.py build-arm/libzve10plugin.so

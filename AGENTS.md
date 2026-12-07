@@ -11,7 +11,7 @@ Welcome, AI Agent. This repository provides an experimental `LD_PRELOAD` runtime
 
 1. **Hardware Compatibility**: Only Gen 1 Sony ZV-E10 (`ILCE-ZV-E10`). Never deploy onto other camera models.
 2. **Serial USB Execution**: Never run concurrent `cam.py` / `probe_zve10_runtime.py` USB commands.
-3. **Mandatory ABI Verification**: Any newly built `build-arm/libzve10plugin.so` or `build-arm-en/libzve10plugin.so` must pass `uv run --with pyelftools python tools/verify_elf_abi.py <path-to-.so>` before staging to the camera.
+3. **Mandatory ABI Verification**: Any newly built `build-arm/libzve10plugin.so` or `build-arm-en/libzve10plugin.so` must pass `uv run --with pyelftools python tools/verify_elf_abi.py <path-to-.so>` before staging to the camera. Build only with the GNU cross compiler `arm-linux-gnueabi-gcc` (`cmake/zve10_arm_soft.cmake`); `zig cc` / clang / LLD output can pass older checks yet crash the camera's `ld.so` before `zvp_boot_guard` runs (issue #59), so `CMakeLists.txt` now refuses non-GNU compilers and `verify_elf_abi.py` rejects the layout differences.
 4. **Python Tooling**: Prefer `uv run` for all Python helper scripts.
 5. **Never Touch `/etc/ld.so.preload`**: Only load the plugin via `probe_zve10_runtime.py --enable-preload` (`dmode=3p`, scoped to `im.elf` and protected by `zvp_boot_guard`). Never write or instruct users to write to `/etc/ld.so.preload`.
 6. **UI Language Selection on Install (`zh` / `en` / `vi`)**:
