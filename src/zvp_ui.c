@@ -1082,10 +1082,10 @@ static void update_lut_fine_visual(zvp_ui_t *ui, const zvp_runtime_t *rt)
             ZVP_TR("锐度", "Shp", "Nét"),
             ZVP_TR("颗粒", "Grn", "Hạt"),
             ZVP_TR("黑柔", "Mist", "Sương"),
-            ZVP_TR("色温", "WB-AB", "WB-AB"),
-            ZVP_TR("色调", "WB-GM", "WB-GM"),
-            ZVP_TR("暗色", "ShdT", "Tối"),
-            ZVP_TR("亮色", "HiT", "Sáng"),
+            ZVP_TR("色温", "WB-AB", "A-B"),
+            ZVP_TR("色调", "WB-GM", "G-M"),
+            ZVP_TR("暗色", "ShdT", "M.tối"),
+            ZVP_TR("亮色", "HiT", "M.sáng"),
         };
         zvp_lut_param_t ap = ((uint32_t)ui->lut_fine_param < ZVP_LUT_PARAM_COUNT)
                                  ? ui->lut_fine_param
@@ -3900,7 +3900,7 @@ static void build_color_cal_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_text_font(ui->lbl_cal_badge, &zvp_font_zh18, 0);
 
     /* 2. 仅监看 S-Log/HLG 还原 LUT (122x54: 零污染原片，独立于屏幕校色) */
-    ui->btn_cal_monitor = make_cal_side_btn(page, 54, ZVP_TR("监看还原", "Mon LUT", "LUT Xem"), ZVP_TR("关闭", "OFF", "Tắt"), &ui->lbl_cal_monitor);
+    ui->btn_cal_monitor = make_cal_side_btn(page, 54, ZVP_TR("监看还原", "Mon LUT", "Xem thử LUT"), ZVP_TR("关闭", "OFF", "Tắt"), &ui->lbl_cal_monitor);
     lv_obj_add_event_cb(ui->btn_cal_monitor, on_cal_monitor_clicked, LV_EVENT_CLICKED, NULL);
 
     /* 3. 原生亮度档位切换按钮 (122x49: -2 / -1 / 0 / +1 / +2 / 晴天) */
@@ -5664,7 +5664,7 @@ void zvp_ui_refresh(zvp_ui_t *ui)
         if (ui->lbl_cal_status) {
             char stbuf[96];
             if (mon_on && !cal_cmp) {
-                snprintf(stbuf, sizeof(stbuf), ZVP_TR("仅屏显·零污染\n%s 重刷:%u", "Clean LCD Only\n%s Sync:%u", "Chỉ LCD·Sạch\n%s Đồng bộ:%u"),
+                snprintf(stbuf, sizeof(stbuf), ZVP_TR("仅屏显·零污染\n%s 重刷:%u", "Clean LCD Only\n%s Sync:%u", "Chỉ trên LCD\n%s\nĐồng bộ: %u"),
                          zvp_cal_monitor_label(rt->color_cal.monitor_lut, true),
                          (unsigned)rt->color_cal.reapply_count);
             } else {
