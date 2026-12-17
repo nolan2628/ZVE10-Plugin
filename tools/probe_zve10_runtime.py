@@ -11,8 +11,9 @@ ZV-E10 真机运行时状态与安全安装/排错工具（兼容固件 2.02 / 2
 8. --disable-preload   恢复 /setting/mode 为原厂 3 并清空 preload
 9. --uninstall         彻底卸载：恢复 dmode=3/清空 preload 并清除插件私有配置、看门狗、日志与未映射 .so
 10. --reset-boot-guard 清除 /tmp/zvp_boot_guard 看门狗计数器
-11. --reboot           重启相机（串行命令，避免并发）
-12. --logs             拉取 /log/zve10plugin.log 诊断日志
+11. --drop-snapshot    使 WBI 暖启动快照失效 (echo 1 > /sys/power/image_drop)，配合 --reboot 触发真冷启动
+12. --reboot           重启相机（串行命令，避免并发）
+13. --logs             拉取 /log/zve10plugin.log 诊断日志
 """
 from __future__ import annotations
 
@@ -862,6 +863,8 @@ def _switch_kemco_warm_mode(target_mode: str) -> int:
             return 2
 
         print(f"[成功] {REMOTE_KEMCO_PATH} 已安全切换为 warm.mode={target_mode} 且 SHA-256 回读一致！")
+        if target_mode == "0":
+            cmd_drop_snapshot(force=False)
         print("下一步请执行 --reboot 使内核与启动流程按新模式启动。")
         return 0
     except Exception as exc:
@@ -878,6 +881,39 @@ def cmd_reset_boot_guard() -> int:
     print(f"正在清理 {REMOTE_BOOT_GUARD}...")
     res = run_cam(["sh", f"rm -f {REMOTE_BOOT_GUARD} && ls -l {REMOTE_BOOT_GUARD} 2>/dev/null || echo BOOT_GUARD_CLEARED"], timeout=60.0)
     print(res.stdout.strip())
+    return res.returncode
+
+
+def cmd_drop_snapshot(force: bool = True) -> int:
+    """使 WBI 暖启动快照失效 (echo 1 > /sys/power/image_drop)，确保下次重启触发真冷启动。"""
+    if force:
+        sh_cmd = (
+            "st=$(cat /proc/ssboot/state 2>/dev/null || echo NONE); "
+            "echo ssboot_state=$st; "
+            "if [ -w /sys/power/image_drop ]; then "
+            "  echo 1 > /sys/power/image_drop && sync && echo IMAGE_DROP=OK; "
+            "else "
+            "  echo IMAGE_DROP=UNAVAILABLE; "
+            "fi"
+        )
+    else:
+        sh_cmd = (
+            "st=$(cat /proc/ssboot/state 2>/dev/null || echo NONE); "
+            "echo ssboot_state=$st; "
+            "if [ \"$st\" = \"snapshot\" ] && [ -w /sys/power/image_drop ]; then "
+            "  echo 1 > /sys/power/image_drop && sync && echo IMAGE_DROP=OK; "
+            "else "
+            "  echo IMAGE_DROP=SKIPPED; "
+            "fi"
+        )
+    res = run_cam(["sh", sh_cmd], timeout=60.0)
+    out = res.stdout.strip()
+    if "IMAGE_DROP=OK" in out:
+        print("[WBI] 已执行 image_drop 使残留暖启动快照失效，下次重启将触发真冷启动。")
+    elif "IMAGE_DROP=UNAVAILABLE" in out:
+        print("[提示] 未检测到可写的 /sys/power/image_drop，若重启后仍处于暖启动快照，请关机并拔电池 10 秒。")
+    elif force and out:
+        print(out)
     return res.returncode
 
 
@@ -913,6 +949,7 @@ def main() -> int:
     parser.add_argument("--enable-coldboot", action="store_true", help="备份并切换 kemco.txt warm.mode=0 以开启冷启动持久加载")
     parser.add_argument("--restore-warmboot", action="store_true", help="还原 kemco.txt warm.mode=2 恢复原厂暖启动")
     parser.add_argument("--reset-boot-guard", action="store_true", help="清理 /tmp/zvp_boot_guard 看门狗计数")
+    parser.add_argument("--drop-snapshot", action="store_true", help="使 WBI 暖启动快照失效 (echo 1 > /sys/power/image_drop)，配合 --reboot 触发真冷启动")
     parser.add_argument("--reboot", action="store_true", help="重启相机")
     parser.add_argument("--logs", action="store_true", help="读取 /log/zve10plugin.log")
     args = parser.parse_args()
@@ -931,6 +968,7 @@ def main() -> int:
         args.restore_warmboot,
         args.reset_boot_guard,
         args.uninstall,
+        args.drop_snapshot,
         args.reboot,
         args.logs,
     ]
@@ -977,6 +1015,10 @@ def main() -> int:
             return rc
     if args.uninstall:
         rc = cmd_uninstall()
+        if rc != 0:
+            return rc
+    if args.drop_snapshot:
+        rc = cmd_drop_snapshot(force=True)
         if rc != 0:
             return rc
     if args.reboot:
