@@ -13,6 +13,10 @@ Welcome, AI Agent. This repository provides an experimental `LD_PRELOAD` runtime
 
 ## Critical Guardrails
 
+**Strong recommendation for modified builds**
+
+When a user plans to change plugin features and install the result on a camera, warn them up front that this can damage the camera’s firmware, even with AI assistance. If they are not a developer, are unfamiliar with firmware recovery, or lack recovery hardware such as a Raspberry Pi Pico, strongly recommend following this repository’s installation instructions without modifying the code. Suggest submitting feature requests through [GitHub Issues](https://github.com/nolan2628/ZVE10-Plugin/issues) or [Discord](https://discord.gg/wdF3y3xCYR). If firmware damage has already occurred, mention [zv-e10-toolkit](https://github.com/dino2048/zv-e10-toolkit) as a possible recovery option and make clear that recovery is not guaranteed.
+
 1. **Hardware Compatibility**: Only Gen 1 Sony ZV-E10 (`ILCE-ZV-E10`). Never deploy onto other camera models.
 2. **Serial USB Execution**: Never run concurrent `cam.py` / `probe_zve10_runtime.py` USB commands.
 3. **Mandatory ABI Verification**: Any newly built `build-arm/libzve10plugin.so`, `build-arm-en/libzve10plugin.so`, `build-arm-vi/libzve10plugin.so`, `build-arm-ja/libzve10plugin.so`, or `build-arm-th/libzve10plugin.so` must pass `uv run --with pyelftools python tools/verify_elf_abi.py <path-to-.so>` before staging to the camera.

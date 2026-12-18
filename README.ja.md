@@ -48,6 +48,11 @@
 
 ## 🚀 クイックスタート
 
+> [!WARNING]
+> 開発者でない方、ファームウェアの復旧手順に不慣れな方、または Raspberry Pi Pico などの復旧用機材をお持ちでない方には、**このリポジトリのインストール手順に従い、コードを変更せずにそのままインストールすることを強く推奨します**。ご自身で、または AI エージェントの支援を受けて機能を変更したプラグインをカメラにインストールすると、ファームウェアが破損するおそれがあります。
+>
+> 破損した場合は [zv-e10-toolkit](https://github.com/dino2048/zv-e10-toolkit) で復旧を試みることができますが、成功の保証はありません。機能のご要望は [GitHub Issues](https://github.com/nolan2628/ZVE10-Plugin/issues) または [Discord](https://discord.gg/wdF3y3xCYR) にお寄せください。
+
 ### 方法 1：AI Agent ガイドインストール（推奨）
 コマンドラインが苦手でも問題ありません。カメラを USB（**マスストレージ**モード）で PC に接続し、お使いの AI アシスタント（Antigravity / Claude Code / Cursor など）に以下の2ファイルを読ませてください：
 - **全体ルールとルーティング**：[`AGENTS.md`](AGENTS.md)

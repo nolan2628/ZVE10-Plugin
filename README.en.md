@@ -48,6 +48,11 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 
 ## 🚀 Quick Start
 
+> [!WARNING]
+> If you’re not a developer, are unfamiliar with firmware recovery, or lack recovery hardware such as a Raspberry Pi Pico, **we strongly recommend following the installation instructions in this repository and leaving the code unchanged**. Changing plugin features yourself or with an AI agent and installing the modified build can damage the camera’s firmware.
+>
+> If the firmware is damaged, you can try [zv-e10-toolkit](https://github.com/dino2048/zv-e10-toolkit). Recovery is not guaranteed. Share feature requests on [GitHub Issues](https://github.com/nolan2628/ZVE10-Plugin/issues) or [Discord](https://discord.gg/wdF3y3xCYR).
+
 ### Option 1: AI Agent Guided Install (Recommended)
 Connect your ZV-E10 over USB (**Mass Storage** mode) and ask your AI coding assistant (Antigravity, Claude Code, Cursor, etc.) to follow:
 - **Global routing & guardrails**: [`AGENTS.md`](AGENTS.md)

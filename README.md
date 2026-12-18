@@ -48,6 +48,11 @@
 
 ## 🚀 快速开始
 
+> [!WARNING]
+> 如果你不是开发者、不熟悉固件恢复流程，或没有树莓派 Pico（Raspberry Pi Pico）等恢复硬件，**强烈建议按本仓库的安装文档原样安装插件，不要修改代码**。请勿自行或在 AI Agent 协助下修改插件功能后刷入相机，否则可能损坏相机固件。
+>
+> 如固件已损坏，可参考 [zv-e10-toolkit](https://github.com/dino2048/zv-e10-toolkit) 尝试恢复，但不能保证成功。功能需求欢迎通过 [GitHub Issues](https://github.com/nolan2628/ZVE10-Plugin/issues) 或 [Discord](https://discord.gg/wdF3y3xCYR) 频道反馈。
+
 ### 方式一：AI Agent 引导安装（推荐）
 不会命令行也没关系——接好相机 USB（设为 **大容量存储**），让你的 AI 编程助手（Antigravity / Claude Code / Cursor 等）阅读本仓库的：
 - **全局守则与路由**：[`AGENTS.md`](AGENTS.md)
