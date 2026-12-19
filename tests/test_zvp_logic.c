@@ -3768,6 +3768,85 @@ static void test_zoom_lever_remap(void)
 #endif
 }
 
+#if ZVP_FEAT_POSE_GUIDE
+static void test_pose_lever_long_close(void)
+{
+    zvp_input_state_t st;
+    zvp_input_init(&st, 0u);
+    zvp_input_set_zoom_map(&st, ZVP_ZOOM_FUNC_POSE_GUIDE, ZVP_ZOOM_FUNC_STOCK);
+    assert(st.zoom_w_func == ZVP_ZOOM_FUNC_POSE_GUIDE);
+    assert(!st.pose_lever_is_down && !st.pose_lever_long_fired);
+
+    /* 1. 短拨（<500ms）：按下即切下一张，未满阈值 tick 无动作，松手清掉判别残留 */
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 1000u) ==
+           (ZVP_ACT_CYCLE_POSE_GUIDE | ZVP_ACT_CONSUME_SYS));
+    assert(st.pose_lever_is_down && !st.pose_lever_long_fired);
+    assert(st.pose_lever_press_ms == 1000u);
+    assert(zvp_input_tick(&st, 1499u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 1600u) == ZVP_ACT_CONSUME_SYS);
+    assert(!st.pose_lever_is_down && !st.pose_lever_long_fired);
+    assert(zvp_input_tick(&st, 2200u) == ZVP_ACT_NONE);
+
+    /* 2. 长拨（>=500ms）：恰好达阈值触发 TOGGLE_POSE_GUIDE，之后不重复触发 */
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 3000u) ==
+           (ZVP_ACT_CYCLE_POSE_GUIDE | ZVP_ACT_CONSUME_SYS));
+    assert(zvp_input_tick(&st, 3499u) == ZVP_ACT_NONE);
+    assert(zvp_input_tick(&st, 3500u) == (ZVP_ACT_TOGGLE_POSE_GUIDE | ZVP_ACT_CONSUME_SYS));
+    assert(st.pose_lever_long_fired);
+    assert(zvp_input_tick(&st, 3600u) == ZVP_ACT_NONE); /* 不重复触发 */
+    /* 伴生辅包与按住连发包只消费，不重置长拨判别，也不再切姿势 */
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W_AUX, true, 3650u) == ZVP_ACT_CONSUME_SYS);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 3700u) == ZVP_ACT_CONSUME_SYS);
+    assert(st.pose_lever_is_down && st.pose_lever_long_fired);
+    assert(zvp_input_tick(&st, 3800u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 3900u) == ZVP_ACT_CONSUME_SYS);
+    assert(!st.pose_lever_is_down && !st.pose_lever_long_fired);
+
+    /* 3. 长按期间打开主菜单：tick 不触发，松手后判别残留被清掉 */
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 5000u) ==
+           (ZVP_ACT_CYCLE_POSE_GUIDE | ZVP_ACT_CONSUME_SYS));
+    st.menu_visible = true;
+    assert(zvp_input_tick(&st, 5600u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 5700u) == ZVP_ACT_CONSUME_SYS);
+    assert(!st.pose_lever_is_down && !st.pose_lever_long_fired);
+    st.menu_visible = false;
+
+    /* 4. 滤镜抽屉打开时该端拨杆被吞掉，不留长拨判别残留 */
+    st.lut_drawer_open = true;
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 6000u) == ZVP_ACT_CONSUME_SYS);
+    assert(!st.pose_lever_is_down);
+    assert(zvp_input_tick(&st, 6600u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 6700u) == ZVP_ACT_CONSUME_SYS);
+    st.lut_drawer_open = false;
+
+    /* 5. 回放态与模式拨盘浮层可见时都不触发长拨；浮层收起后重新放行 */
+    st.playback_active = true;
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 7000u) == ZVP_ACT_NONE);
+    assert(!st.pose_lever_is_down);
+    assert(zvp_input_tick(&st, 7600u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 7700u) == ZVP_ACT_NONE);
+    st.playback_active = false;
+
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 8000u) ==
+           (ZVP_ACT_CYCLE_POSE_GUIDE | ZVP_ACT_CONSUME_SYS));
+    zvp_input_set_mode_dial_visible(&st, true);
+    assert(zvp_input_tick(&st, 8600u) == ZVP_ACT_NONE);
+    zvp_input_set_mode_dial_visible(&st, false);
+    assert(zvp_input_tick(&st, 8700u) == (ZVP_ACT_TOGGLE_POSE_GUIDE | ZVP_ACT_CONSUME_SYS));
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 8800u) == ZVP_ACT_CONSUME_SYS);
+    assert(!st.pose_lever_is_down && !st.pose_lever_long_fired);
+
+    /* 6. 该端改绑非姿势功能后，长拨判别残留被清掉且不再触发 */
+    zvp_input_set_zoom_map(&st, ZVP_ZOOM_FUNC_WB, ZVP_ZOOM_FUNC_STOCK);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, true, 9000u) ==
+           (ZVP_ACT_ZOOM_W_REMAP | ZVP_ACT_CONSUME_SYS));
+    assert(!st.pose_lever_is_down && !st.pose_lever_long_fired);
+    assert(zvp_input_tick(&st, 9600u) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&st, ZVP_KEY_ZOOM_W, false, 9700u) ==
+           (ZVP_ACT_ZOOM_W_REMAP | ZVP_ACT_CONSUME_SYS));
+}
+#endif /* ZVP_FEAT_POSE_GUIDE */
+
 typedef struct mock_hires_mem {
     uint8_t oril_hdr[0xC0];
     uint8_t site_buf[ZVP_HIRES_SITE_COUNT][ZVP_HIRES_MAX_SITE_BYTES];
@@ -11112,6 +11191,9 @@ int main(void)
     test_full_reset_completeness();
 #if ZVP_FEAT_ZOOM_LEVER
     test_zoom_lever_remap();
+#if ZVP_FEAT_POSE_GUIDE
+    test_pose_lever_long_close();
+#endif
     test_mode_dial_lever_edges();
     test_mode_dial_arming_keeps_inflight_zoom_route();
 #endif
