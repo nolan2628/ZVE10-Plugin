@@ -413,6 +413,13 @@ typedef struct zvp_input_state {
     bool del_long_fired;
     uint64_t del_press_ms;
 
+#if ZVP_FEAT_POSE_GUIDE && ZVP_FEAT_ZOOM_LEVER
+    /* 拨杆姿势引导长拨判别:短拨松手切姿势,长按 >=ZVP_C1_LONG_PRESS_MS 关闭引导 */
+    bool pose_lever_is_down;
+    bool pose_lever_long_fired;
+    uint64_t pose_lever_press_ms;
+#endif
+
     /* 最近触控逻辑坐标 (0..639, 0..479，已根据翻转状态换算) */
     int16_t touch_x;
     int16_t touch_y;

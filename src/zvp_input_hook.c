@@ -791,8 +791,16 @@ static uint32_t process_zoom_lever_key(zvp_input_state_t *st,
                                        bool *io_is_down,
                                        bool is_aux,
                                        bool is_press,
+                                       uint64_t now_ms,
                                        uint32_t remap_act)
 {
+#if ZVP_FEAT_POSE_GUIDE
+    /* 松开或非姿势功能时清掉长拨判别残留,避免菜单/抽屉等提前返回留下悬挂状态 */
+    if (func != ZVP_ZOOM_FUNC_POSE_GUIDE || !is_press) {
+        st->pose_lever_is_down = false;
+        st->pose_lever_long_fired = false;
+    }
+#endif
     if (st->menu_visible) {
         *io_is_down = false;
         return ZVP_ACT_CONSUME_SYS;
@@ -837,6 +845,11 @@ static uint32_t process_zoom_lever_key(zvp_input_state_t *st,
                 return ZVP_ACT_CONSUME_SYS;
             }
             if (func == ZVP_ZOOM_FUNC_POSE_GUIDE) {
+#if ZVP_FEAT_POSE_GUIDE
+                st->pose_lever_is_down = true;
+                st->pose_lever_long_fired = false;
+                st->pose_lever_press_ms = now_ms;
+#endif
                 return ZVP_ACT_CYCLE_POSE_GUIDE | ZVP_ACT_CONSUME_SYS;
             }
             return remap_act | ZVP_ACT_CONSUME_SYS;
@@ -845,6 +858,12 @@ static uint32_t process_zoom_lever_key(zvp_input_state_t *st,
     }
     if (*io_is_down) {
         *io_is_down = false;
+#if ZVP_FEAT_POSE_GUIDE
+        if (func == ZVP_ZOOM_FUNC_POSE_GUIDE) {
+            st->pose_lever_is_down = false;
+            st->pose_lever_long_fired = false;
+        }
+#endif
         if (func == ZVP_ZOOM_FUNC_SAFETY_SHUTTER ||
             func == ZVP_ZOOM_FUNC_LUT_DRAWER ||
             func == ZVP_ZOOM_FUNC_POSE_GUIDE) {
@@ -1163,7 +1182,7 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
         }
         return process_zoom_lever_key(st, lever_func,
                                       is_w ? &st->zoom_w_is_down : &st->zoom_t_is_down,
-                                      is_aux, is_press,
+                                      is_aux, is_press, now_ms,
                                       is_w ? ZVP_ACT_ZOOM_W_REMAP : ZVP_ACT_ZOOM_T_REMAP);
     }
 #endif
@@ -1291,6 +1310,16 @@ uint32_t zvp_input_tick(zvp_input_state_t *st, uint64_t now_ms)
         (now_ms - st->del_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
         st->del_long_fired = true;
         act |= ZVP_ACT_CYCLE_SAFETY_SHUTTER | ZVP_ACT_CONSUME_SYS;
+    }
+#endif
+#if ZVP_FEAT_POSE_GUIDE && ZVP_FEAT_ZOOM_LEVER
+    /* 拨杆姿势引导长拨:主拍摄态按住 >=500ms 关闭引导(短拨按下时已按原逻辑切姿势) */
+    if (st->pose_lever_is_down && !st->pose_lever_long_fired &&
+        !st->menu_visible && !st->playback_active && !st->mode_dial_visible &&
+        now_ms >= st->pose_lever_press_ms &&
+        (now_ms - st->pose_lever_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
+        st->pose_lever_long_fired = true;
+        act |= ZVP_ACT_TOGGLE_POSE_GUIDE | ZVP_ACT_CONSUME_SYS;
     }
 #endif
     return act;
