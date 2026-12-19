@@ -4135,6 +4135,17 @@ void *_ZN12InputService11createEventEmh(void *self, unsigned long ev_id, unsigne
             return NULL;
         }
         uint32_t ev32 = (uint32_t)ev_id;
+        /* 半按快门(S1)直达 createEvent 兜底：仅关 C1 插件菜单，不关滤镜抽屉。
+         * 不吞事件、不重复触发（主路径已关则 menu_visible 已为 false），对焦照常透传原厂。 */
+        {
+            uint32_t s1_base = ev32 & 0xFFFFFFF0u;
+            uint32_t s1_edge = ev32 & 0xFu;
+            if ((s1_base == 0x15010020u || s1_base == 0x15010230u) &&
+                (s1_edge == 0u || s1_edge == 2u) && g_rt.input.menu_visible) {
+                g_rt.input.menu_visible = false;
+                enqueue_action_mask(ZVP_ACT_CLOSE_MENU); /* 只关菜单，滤镜抽屉不受影响 */
+            }
+        }
         /* 实机日志确认：ZV-E10 轮盘中心 OK 键走 viewUnified2.so 0x429b14 直接调用 createEvent，
          * 不经过 snd_InfraInputEvent_to_InputServant：按下=0x15010042，松开=0x15010041，连发=0x15010044 */
         if (ev32 == ZVP_EV_ENTER_PRESS || ev32 == ZVP_EV_ENTER_RELEASE) {

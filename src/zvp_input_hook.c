@@ -956,6 +956,16 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
         return act;
     }
 
+    /* 半按快门(S1)：仅关闭 C1 插件菜单，绝不关闭滤镜抽屉（否则滤镜选择会被误退出）。
+     * 不含 CONSUME_SYS：半按照常透传原厂完成自动对焦，与虚拟拨盘快门取消同一惯例。 */
+    if (is_press && st->menu_visible) {
+        uint32_t s1_base = keycode & ~0xFu;
+        if (s1_base == 0x15010020u || s1_base == 0x15010230u) {
+            st->menu_visible = false;
+            return ZVP_ACT_CLOSE_MENU; /* 只关菜单，lut_drawer_open 原样保留 */
+        }
+    }
+
     bool ui_active = st->menu_visible || st->lut_drawer_open;
 
     if (keycode == ZVP_KEY_C1_DEFOCUS_AUX) {
