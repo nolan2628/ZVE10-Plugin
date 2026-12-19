@@ -2135,16 +2135,15 @@ void zvp_runtime_handle_action_mask(uint32_t act_mask)
         if (g_rt.lvgl.initialized && g_rt.lvgl.indev_touch) {
             lv_indev_reset(g_rt.lvgl.indev_touch, NULL);
         }
+        bool from_lever_long = false;
 #if ZVP_FEAT_ZOOM_LEVER
-        if (g_rt.input.pose_lever_long_fired) {
-            /* 拨杆长拨只做关闭:姿势本就关闭时不反向误开 */
-            if (zvp_pose_is_active(&g_rt.pose)) {
-                zvp_ui_pose_toggle(&g_rt.ui, &g_rt, "lever_long");
-            }
-        } else
+        from_lever_long = g_rt.input.pose_lever_long_fired;
 #endif
-        {
+        /* 拨杆长拨只做关闭：姿势本就关闭时不反向误开 */
+        if (!from_lever_long) {
             zvp_ui_pose_toggle(&g_rt.ui, &g_rt, "right_edge");
+        } else if (zvp_pose_is_active(&g_rt.pose)) {
+            zvp_ui_pose_toggle(&g_rt.ui, &g_rt, "lever_long");
         }
     }
     if (act_mask & ZVP_ACT_CYCLE_POSE_GUIDE) {

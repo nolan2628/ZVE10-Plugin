@@ -795,7 +795,7 @@ static uint32_t process_zoom_lever_key(zvp_input_state_t *st,
                                        uint32_t remap_act)
 {
 #if ZVP_FEAT_POSE_GUIDE
-    /* 松开或非姿势功能时清掉长拨判别残留,避免菜单/抽屉等提前返回留下悬挂状态 */
+    /* 松开或非姿势功能时清掉长拨判别残留，避免菜单/抽屉等提前返回留下悬挂状态 */
     if (func != ZVP_ZOOM_FUNC_POSE_GUIDE || !is_press) {
         st->pose_lever_is_down = false;
         st->pose_lever_long_fired = false;
@@ -1313,7 +1313,7 @@ uint32_t zvp_input_tick(zvp_input_state_t *st, uint64_t now_ms)
     }
 #endif
 #if ZVP_FEAT_POSE_GUIDE && ZVP_FEAT_ZOOM_LEVER
-    /* 拨杆姿势引导长拨:主拍摄态按住 >=500ms 关闭引导(短拨按下时已按原逻辑切姿势) */
+    /* 拨杆姿势引导长拨：主拍摄态按住 >=500ms 关闭引导（短拨按下时已按原逻辑切姿势） */
     if (st->pose_lever_is_down && !st->pose_lever_long_fired &&
         !st->menu_visible && !st->playback_active && !st->mode_dial_visible &&
         now_ms >= st->pose_lever_press_ms &&
