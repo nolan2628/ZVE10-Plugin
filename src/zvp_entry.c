@@ -1228,8 +1228,10 @@ static void runtime_step_mode_dial(uint64_t now, bool *io_render_now)
                          ss.movie_mode ? 1 : 0, (unsigned)env.category);
             }
         }
-        env.standby = !env.interrupted && !ss.camera_menu &&
-                      env.category != ZVP_DIAL_CATEGORY_UNKNOWN;
+        /* 虚拟模式拨盘仅照片模式可用：录像模式（含 S&Q）下 W/T 保留原厂变焦，
+         * 避免原厂 callback_um_zoom 镜头变焦与虚拟拨盘浮层同时触发。 */
+        env.standby = !env.interrupted && !ss.camera_menu && !ss.movie_mode &&
+                      env.category == ZVP_DIAL_CATEGORY_STILL;
     }
 
     mode_dial_leave_iauto_step(now, &env);
