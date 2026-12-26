@@ -13,10 +13,7 @@ typedef enum {
 typedef enum {
     ZVP_CTRL_ROW_ZOOM_W = 0,
     ZVP_CTRL_ROW_ZOOM_T,
-    ZVP_CTRL_ROW_C1,
-    ZVP_CTRL_ROW_FN_LONG,
     ZVP_CTRL_ROW_DIAL_DIR,
-    ZVP_CTRL_ROW_DIAL_CENTER,
     ZVP_CTRL_ROW_SKIP_SQ,
 } zvp_ctrl_row_kind_t;
 
@@ -24,7 +21,8 @@ typedef struct zvp_ctrl_ui_ctx {
     zvp_ctrl_sub_t submode;
     lv_obj_t      *home_box;
 
-    /* 动态行列表（按启用的模块收口：LITE 下显示 C1 按键唤醒 + Fn 键长按 + 模式键跳过 S&Q） */
+    /* 动态行列表（按启用的模块收口：显示变焦拨杆/拨盘、模式键跳过 S&Q；
+     * Fn 长按改由「自定义按键」页统一配置，此页不再保留该行） */
     lv_obj_t           *row_btns[7];
     lv_obj_t           *row_vals[7];
     zvp_ctrl_row_kind_t row_kinds[7];
@@ -98,7 +96,6 @@ static const char *zoom_func_ui_label(zvp_zoom_func_t func)
     return zvp_zoom_func_label(func, ZVP_TR(ZVP_LABEL_ZH, ZVP_LABEL_EN, ZVP_LABEL_VI, ZVP_LABEL_JA, ZVP_LABEL_TH, ZVP_LABEL_ID, ZVP_LABEL_TW));
 }
 
-static void toggle_dial_option(zvp_runtime_t *rt, int which);
 
 static void ctrl_enter_picker(zvp_ui_t *ui, uint8_t target)
 {
@@ -149,18 +146,6 @@ static void ctrl_exit_picker(zvp_ui_t *ui)
 }
 #endif /* ZVP_FEAT_ZOOM_LEVER */
 
-static void trigger_c1_mode_toggle(zvp_runtime_t *rt, const char *src)
-{
-    if (!rt) return;
-    zvp_c1_mode_t next = (rt->input.c1_mode == ZVP_C1_MODE_LONG_PRESS)
-                             ? ZVP_C1_MODE_SHORT_EXCLUSIVE
-                             : ZVP_C1_MODE_LONG_PRESS;
-    zvp_input_set_c1_mode(&rt->input, next);
-    zvp_runtime_save_prefs();
-    zvp_logf("ui c1_mode(%s) -> %d", src ? src : "?", (int)next);
-    zvp_ui_refresh(&rt->ui);
-}
-
 static void trigger_skip_sq_toggle(zvp_runtime_t *rt, const char *src)
 {
     if (!rt) return;
@@ -170,36 +155,6 @@ static void trigger_skip_sq_toggle(zvp_runtime_t *rt, const char *src)
     zvp_logf("ui skip_sq(%s) -> %d", src ? src : "?", next ? 1 : 0);
     zvp_ui_refresh(&rt->ui);
 }
-
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
-static void trigger_fn_long_cycle(zvp_runtime_t *rt, int delta, const char *src)
-{
-    if (!rt) return;
-    static const zvp_fn_long_mode_t k_modes[] = {
-        ZVP_FN_LONG_OFF,
-#if ZVP_FEAT_LUT
-        ZVP_FN_LONG_LUT,
-#endif
-#if ZVP_FEAT_PALETTE
-        ZVP_FN_LONG_PALETTE,
-#endif
-    };
-    const int cnt = (int)(sizeof(k_modes) / sizeof(k_modes[0]));
-    int cur = 0;
-    for (int i = 0; i < cnt; ++i) {
-        if (k_modes[i] == rt->input.fn_long_mode) {
-            cur = i;
-            break;
-        }
-    }
-    int nxt = (cur + delta) % cnt;
-    if (nxt < 0) nxt += cnt;
-    zvp_input_set_fn_long_mode(&rt->input, k_modes[nxt]);
-    zvp_runtime_save_prefs();
-    zvp_logf("ui fn_long(%s) -> mode=%d", src ? src : "?", (int)rt->input.fn_long_mode);
-    zvp_ui_refresh(&rt->ui);
-}
-#endif
 
 #if ZVP_FEAT_LUT
 static void trigger_edge_swipe_toggle(zvp_runtime_t *rt, const char *src)
@@ -249,16 +204,10 @@ static void trigger_native_touch_toggle(zvp_runtime_t *rt, const char *src)
 #endif
 
 #if ZVP_FEAT_ZOOM_LEVER
-static void toggle_dial_option(zvp_runtime_t *rt, int which)
+static void toggle_dial_reverse(zvp_runtime_t *rt)
 {
     if (!rt) return;
-    if (which == 0) {
-        rt->input.dial_reverse = !rt->input.dial_reverse;
-    } else if (rt->input.dial_center_enabled || zvp_bridge_center_replay_available()) {
-        rt->input.dial_center_enabled = !rt->input.dial_center_enabled;
-    } else {
-        return;
-    }
+    rt->input.dial_reverse = !rt->input.dial_reverse;
     zvp_runtime_save_prefs();
     zvp_ui_refresh(&rt->ui);
 }
@@ -277,23 +226,12 @@ static void trigger_row_kind(zvp_ui_t *ui, zvp_runtime_t *rt, zvp_ctrl_row_kind_
         ctrl_enter_picker(ui, 1u);
         break;
     case ZVP_CTRL_ROW_DIAL_DIR:
-        toggle_dial_option(rt, 0);
-        break;
-    case ZVP_CTRL_ROW_DIAL_CENTER:
-        toggle_dial_option(rt, 1);
+        toggle_dial_reverse(rt);
         break;
 #endif
-    case ZVP_CTRL_ROW_C1:
-        trigger_c1_mode_toggle(rt, src);
-        break;
     case ZVP_CTRL_ROW_SKIP_SQ:
         trigger_skip_sq_toggle(rt, src);
         break;
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
-    case ZVP_CTRL_ROW_FN_LONG:
-        trigger_fn_long_cycle(rt, 1, src);
-        break;
-#endif
     default:
         break;
     }
@@ -410,7 +348,7 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_pad_all(s_ctrl.home_box, 0, 0);
     lv_obj_clear_flag(s_ctrl.home_box, LV_OBJ_FLAG_SCROLLABLE);
 
-    const int expected_rows = (ZVP_FEAT_ZOOM_LEVER ? 4 : 0) + 2 + ((ZVP_FEAT_PALETTE || ZVP_FEAT_LUT) ? 1 : 0);
+    const int expected_rows = (ZVP_FEAT_ZOOM_LEVER ? 3 : 0) + 1;
     const int expected_bots = (ZVP_FEAT_LUT ? 1 : 0) +
                               (ZVP_FEAT_POSE_GUIDE ? 1 : 0) +
                               (ZVP_FEAT_NATIVE_TOUCH ? 1 : 0);
@@ -428,16 +366,8 @@ static void control_build(zvp_ui_t *ui, lv_obj_t *page)
     add_ctrl_row(ZVP_CTRL_ROW_ZOOM_T, ZVP_TR("变焦拨杆 T 端", "Zoom Lever T", "Cần zoom T", "ズームレバー T側", "ก้านซูมฝั่ง T", "Tuas Zoom T", "變焦撥杆 T 端"),
                  row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
 #endif
-    add_ctrl_row(ZVP_CTRL_ROW_C1, ZVP_TR("C1 按键唤醒", "C1 Hotkey", "Phím C1", "C1 キー起動", "ปุ่มลัด C1", "Tombol C1", "C1 按鍵喚醒"),
-                 row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
-    add_ctrl_row(ZVP_CTRL_ROW_FN_LONG, ZVP_TR("Fn 键长按", "Fn Long Press", "Giữ Fn", "Fn キー長押し", "กด Fn ค้าง", "Tahan Tombol Fn", "Fn 鍵長按"),
-                 row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
-#endif
 #if ZVP_FEAT_ZOOM_LEVER
     add_ctrl_row(ZVP_CTRL_ROW_DIAL_DIR, ZVP_TR("拨盘转向", "Dial Direction", "Chiều xoay", "ダイヤル回転方向", "ทิศทางวงแหวน", "Arah Dial", "撥盤轉向"),
-                 row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
-    add_ctrl_row(ZVP_CTRL_ROW_DIAL_CENTER, ZVP_TR("长按中央键", "Hold Center", "Giữ nút giữa", "中央ボタン長押し", "กดปุ่มกลางค้าง", "Tahan Tengah", "長按中央鍵"),
                  row_y0 + s_ctrl.row_cnt * row_step, row_h, row_ty);
 #endif
     add_ctrl_row(ZVP_CTRL_ROW_SKIP_SQ, ZVP_TR("模式键跳过 S&Q", "Skip S&Q Mode", "Bỏ qua S&Q", "モード切替でS&Qスキップ", "ข้ามโหมด S&Q", "Lewati Mode S&Q", "模式鍵跳過 S&Q"),
@@ -658,31 +588,7 @@ static void control_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                                             : ZVP_TR("W 左转 / T 右转", "W left / T right", "W trái / T phải", "W 左 / T 右", "W ซ้าย / T ขวา", "W kiri / T kanan", "W 左轉 / T 右轉"));
             lv_obj_set_style_text_color(lv, ZVP_COLOR_WHITE, 0);
             break;
-        case ZVP_CTRL_ROW_DIAL_CENTER: {
-            bool center_supported = zvp_bridge_center_replay_available();
-            zvp_ui_set_label_if_changed(lv,
-                                        !center_supported
-                                            ? ZVP_TR("不可用", "Unavailable", "Không có", "利用不可", "ไม่พร้อมใช้", "Tak tersedia", "不可用")
-                                            : rt->input.dial_center_enabled
-                                                  ? zoom_func_ui_label(ZVP_ZOOM_FUNC_MODE_DIAL)
-                                                  : ZVP_TR("原厂功能", "Camera default", "Mặc định", "カメラ標準", "ค่าเดิมกล้อง", "Bawaan kamera", "原廠功能"));
-            lv_obj_set_style_text_color(lv,
-                                        !center_supported ? ZVP_COLOR_TEXT_SUB
-                                                          : rt->input.dial_center_enabled
-                                                                ? ZVP_COLOR_FOCUS_AMBER
-                                                                : ZVP_COLOR_WHITE,
-                                        0);
-            break;
-        }
 #endif
-        case ZVP_CTRL_ROW_C1: {
-            bool c1_excl = (rt->input.c1_mode == ZVP_C1_MODE_SHORT_EXCLUSIVE);
-            zvp_ui_set_label_if_changed(lv,
-                                        c1_excl ? ZVP_TR("短按独占开关", "Short Tap", "Nhấn ngắn", "短押し専有", "กดสั้น", "Tekan Singkat", "短按獨佔開關")
-                                                : ZVP_TR("长按 1s 呼出", "Hold 1s", "Giữ 1s", "1秒長押し", "กดค้าง 1 วิ", "Tahan 1d", "長按 1s 撥出"));
-            lv_obj_set_style_text_color(lv, ZVP_COLOR_WHITE, 0);
-            break;
-        }
         case ZVP_CTRL_ROW_SKIP_SQ:
             zvp_ui_set_label_if_changed(lv,
                                         rt->input.skip_sq_enabled
@@ -691,22 +597,6 @@ static void control_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
             lv_obj_set_style_text_color(lv,
                                         rt->input.skip_sq_enabled ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_TEXT_SUB, 0);
             break;
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
-        case ZVP_CTRL_ROW_FN_LONG: {
-            const char *fn_txt = ZVP_TR("关闭长按 (原厂 Fn)", "OFF (Stock Fn)", "Tắt giữ (Fn gốc)", "長押し切 (純正 Fn)", "ปิดกดค้าง (Fn เดิม)", "OFF (Fn Asli)", "關閉長按 (原廠 Fn)");
-            lv_color_t fn_col = ZVP_COLOR_TEXT_SUB;
-            if (rt->input.fn_long_mode == ZVP_FN_LONG_LUT) {
-                fn_txt = ZVP_TR("长按打开滤镜", "Hold -> Filters", "Giữ -> Bộ lọc", "長押しでフィルタ", "กดค้างเปิดฟิลเตอร์", "Tahan -> Filter", "長按開啟濾鏡");
-                fn_col = ZVP_COLOR_EDIT_GREEN;
-            } else if (rt->input.fn_long_mode == ZVP_FN_LONG_PALETTE) {
-                fn_txt = ZVP_TR("长按打开调色盘", "Hold -> Color Pad", "Giữ -> Bảng màu", "長押しでパレット", "กดค้างเปิดพาเลตต์", "Tahan -> Palet", "長按開啟調色盤");
-                fn_col = ZVP_COLOR_EDIT_GREEN;
-            }
-            zvp_ui_set_label_if_changed(lv, fn_txt);
-            lv_obj_set_style_text_color(lv, fn_col, 0);
-            break;
-        }
-#endif
         default:
             break;
         }
@@ -890,11 +780,6 @@ static bool control_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
                 else if (s_ctrl.bot_cnt > 0) zvp_ui_set_focus_obj(ui, s_ctrl.bot_cards[0]);
             } else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_RIGHT)) {
                 trigger_row_kind(ui, rt, s_ctrl.row_kinds[i], "key");
-#if ZVP_FEAT_PALETTE || ZVP_FEAT_LUT
-            } else if ((act_mask & ZVP_ACT_NAV_LEFT) &&
-                       s_ctrl.row_kinds[i] == ZVP_CTRL_ROW_FN_LONG) {
-                trigger_fn_long_cycle(rt, -1, "key_left");
-#endif
             }
             return true;
         }

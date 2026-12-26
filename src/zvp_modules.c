@@ -1240,6 +1240,11 @@ static int mod_input_init(zvp_runtime_t *rt, uint32_t c1_code)
 static bool mod_input_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now_ms)
 {
     (void)now_ms;
+    for (int i = 0; i < (int)ZVP_RK_COUNT; ++i) {
+        if (rt->input.remap_state.down[i]) {
+            return true;
+        }
+    }
     return zvp_input_has_active_overlay(&rt->input) ||
            rt->input.c1_is_down || rt->input.fn_is_down || rt->input.del_is_down ||
            zvp_input_center_pending(&rt->input) ||
@@ -1256,6 +1261,17 @@ static int mod_input_reset_factory(zvp_runtime_t *rt)
     zvp_input_set_edge_swipe_enabled(&rt->input, true);
     zvp_input_set_pose_edge_swipe_enabled(&rt->input, true);
     zvp_input_set_skip_sq_enabled(&rt->input, false);
+    zvp_key_remap_reset(&rt->input.remap_cfg);
+    memset(&rt->input.remap_state, 0, sizeof(rt->input.remap_state));
+    rt->input.combo_fn_held = false;
+    rt->input.combo_fn_used = false;
+    rt->input.combo_fn_press_ms = 0u;
+    memset(rt->input.combo_key_fired, 0, sizeof(rt->input.combo_key_fired));
+    memset(rt->input.combo_key_main_down, 0, sizeof(rt->input.combo_key_main_down));
+    memset(rt->input.combo_key_aux_down, 0, sizeof(rt->input.combo_key_aux_down));
+    rt->input.combo_drop_fn_defer = false;
+    rt->input.remap_replay_use_current = false;
+    __atomic_store_n(&rt->input.mode_dial_open_request, false, __ATOMIC_RELEASE);
 #if ZVP_FEAT_PALETTE
     zvp_input_set_fn_long_mode(&rt->input, ZVP_FN_LONG_PALETTE);
 #else
