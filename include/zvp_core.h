@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include "zvp_key_remap.h"
 
 #ifndef ZVP_FEAT_LUT
 #define ZVP_FEAT_LUT 1
@@ -332,6 +333,8 @@ typedef struct zvp_zoom_slot_plan {
     uint8_t  vslot_used;                                   /* bit i = 槽 i 被占用 */
     uint8_t  vslot_still_fid[ZVP_ZOOM_VSLOT_COUNT];
     uint8_t  vslot_movie_fid[ZVP_ZOOM_VSLOT_COUNT];
+    /* 自定义按键/组合键所用原厂功能解析后的重放键码（可分配功能=虚拟槽键码，0=不可用） */
+    uint32_t remap_stock_kc[ZVP_RSF_COUNT];
 } zvp_zoom_slot_plan_t;
 
 /* 按脏位掩码仅还原实际被插件占用改写过的虚拟槽 Backup 值（未改写槽位零写入） */
@@ -354,6 +357,15 @@ int zvp_zoom_sync_slots(const zvp_wifi5g_platform_ops_t *ops,
                         zvp_zoom_before_write_fn before_write_cb,
                         void *cb_user,
                         bool *out_prefs_dirty);
+/* 同时为自定义按键/组合键占用的原厂功能分配虚拟槽并同步 Backup */
+int zvp_zoom_sync_slots_keymap(const zvp_wifi5g_platform_ops_t *ops,
+                               zvp_zoom_func_t w_func,
+                               zvp_zoom_func_t t_func,
+                               const zvp_key_remap_cfg_t *keymap,
+                               zvp_zoom_bk_state_t *bk_state,
+                               zvp_zoom_before_write_fn before_write_cb,
+                               void *cb_user,
+                               bool *out_prefs_dirty);
 
 typedef struct zvp_mode_dial_lever {
     bool down;
@@ -387,7 +399,8 @@ typedef struct zvp_input_state {
     bool zoom_t_is_down;
 
     /* 虚拟模式拨盘输入态（W/T 两侧各自锁存归属，跨上下文变化保持到松开） */
-    bool mode_dial_ready; /* W/T only */
+    bool mode_dial_ready;
+    bool movie_recording;   /* entry 每帧同步的真实录像状态（录制中 W/T 不抢作模式拨盘） */
     bool dial_reverse;
     bool dial_center_enabled;
     bool dial_center_ready;
@@ -469,6 +482,26 @@ typedef struct zvp_input_state {
     volatile int32_t  pose_step_delta;
     volatile uint32_t pose_param_adjust_seq;
     volatile uint32_t pose_shutter_s1_seq;
+
+    /* 通用按键自定义（独立页「自定义按键」）：配置 + 长短按状态机 + 本次需重放的原厂键码。
+     * remap_replay_keycode 由 zvp_input_process_key 写入，entry 的 dispatch 层读取后
+     * 暂存原始按下包并按目标键码重放 press+release 给原厂回调。
+     * remap_defer_press 表示本次按下被暂扣，dispatch 层需保存该按下包。 */
+    zvp_key_remap_cfg_t   remap_cfg;
+    zvp_key_remap_state_t remap_state;
+    uint32_t              remap_replay_keycode;
+    bool                  remap_defer_press;
+    bool                  remap_replay_use_current; /* 组合键重放：用当前事件而非暂存的 Fn 按下包 */
+    bool                  combo_drop_fn_defer;      /* 组合键已触发：entry 丢弃暂扣的 Fn 按下包 */
+
+    /* 组合键（Fn + 拨杆 W/T、C1、录制键）：Fn 物理按住跟踪 + 各组合键按压周期状态 */
+    bool                  combo_fn_held;
+    bool                  combo_fn_used;
+    uint64_t              combo_fn_press_ms;
+    bool                  combo_key_fired[ZVP_COMBO_COUNT];
+    bool                  combo_key_main_down[ZVP_COMBO_COUNT];
+    bool                  combo_key_aux_down[ZVP_COMBO_COUNT];
+    bool                  mode_dial_open_request;    /* 组合键动作=虚拟模式转盘：请求 UI 线程呼出拨盘 */
 } zvp_input_state_t;
 
 void zvp_input_init(zvp_input_state_t *st, uint32_t c1_keycode);
@@ -494,6 +527,14 @@ void zvp_input_set_safety_hotkey(zvp_input_state_t *st, uint8_t hk);
 void zvp_zoom_build_slot_plan(zvp_zoom_func_t w_func,
                               zvp_zoom_func_t t_func,
                               zvp_zoom_slot_plan_t *out_plan);
+/* 在变焦拨杆用槽基础上，继续为按键自定义/组合键绑定的原厂可分配功能分配虚拟槽 */
+void zvp_zoom_build_slot_plan_keymap(zvp_zoom_func_t w_func,
+                                     zvp_zoom_func_t t_func,
+                                     const zvp_key_remap_cfg_t *keymap,
+                                     zvp_zoom_slot_plan_t *out_plan);
+/* 当前是否还能把该原厂功能绑定到按键（已有槽位/可新占槽/直接物理键） */
+bool zvp_input_keymap_stock_assignable(const zvp_input_state_t *st,
+                                       zvp_remap_stock_func_t func);
 zvp_zoom_func_t zvp_zoom_migrate_v5_func(uint8_t old_v5);
 /* 把已删除的枚举值（虚拟C2=8 / 虚拟C3=9）回退为原厂默认；
  * 其它合法值原样返回。用于读旧 prefs 与输入状态归一。 */

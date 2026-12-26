@@ -251,6 +251,7 @@ set(ZVP_LOGIC_SOURCES
     src/zvp_gate.c
     src/zvp_recovery.c
     src/zvp_input_hook.c
+    src/zvp_key_remap.c
 )
 if(ZVP_EFF_FEAT_WIFI5G)
     list(APPEND ZVP_LOGIC_SOURCES src/zvp_wifi5g.c)
@@ -497,6 +498,7 @@ if(NOT ZVP_BUILD_HOST_TESTS)
         src/ui/zvp_ui_widgets.c
         src/ui/zvp_ui_shell.c
         src/ui/page_zoom_lever.c
+        src/ui/page_keymap.c
         src/ui/overlay_status.c
         ${ZVP_UI_FEATURE_SOURCES}
         src/ui/page_settings.c
@@ -585,11 +587,21 @@ endif()
 if(ZVP_BUILD_HOST_TESTS)
     enable_testing()
 
+    add_executable(test_zvp_key_remap
+        tests/test_zvp_key_remap.c
+        src/zvp_key_remap.c
+    )
+    target_include_directories(test_zvp_key_remap PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(test_zvp_key_remap PRIVATE ZVP_HOST_TEST=1 ${ZVP_FEAT_DEFS})
+    target_compile_options(test_zvp_key_remap PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME zvp_key_remap_tests COMMAND test_zvp_key_remap)
+
     if(ZVP_EFF_FEAT_ZOOM_LEVER)
         add_executable(test_zvp_mode_dial_driver
             tests/test_zvp_mode_dial_driver.c
             ${ZVP_MODE_DIAL_SOURCES}
             src/zvp_input_hook.c
+            src/zvp_key_remap.c
         )
         target_include_directories(test_zvp_mode_dial_driver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
         target_compile_definitions(test_zvp_mode_dial_driver PRIVATE ZVP_HOST_TEST=1 ${ZVP_FEAT_DEFS})
@@ -601,6 +613,7 @@ if(ZVP_BUILD_HOST_TESTS)
             tests/test_zvp_mode_dial.c
             ${ZVP_MODE_DIAL_SOURCES}
             src/zvp_input_hook.c
+            src/zvp_key_remap.c
         )
         target_include_directories(test_zvp_mode_dial PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
         target_compile_definitions(test_zvp_mode_dial PRIVATE ZVP_HOST_TEST=1 ${ZVP_FEAT_DEFS})
@@ -615,6 +628,7 @@ if(ZVP_BUILD_HOST_TESTS)
             ${ZVP_MODE_DIAL_SOURCES}
             ${ZVP_MODE_DIAL_VIEW_SOURCES}
             src/zvp_input_hook.c
+            src/zvp_key_remap.c
         )
         target_include_directories(zvp_mode_dial_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
         target_compile_definitions(zvp_mode_dial_demo PRIVATE ZVP_HOST_TEST=1)
