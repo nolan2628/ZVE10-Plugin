@@ -13,6 +13,7 @@ option(ZVP_LANG_JA "Build the Japanese UI" OFF)
 option(ZVP_LANG_TH "Build the Thai UI" OFF)
 option(ZVP_LANG_ID "Build the Indonesian UI" OFF)
 option(ZVP_LANG_TW "Build the Traditional Chinese UI" OFF)
+option(ZVP_SHARE_WEB_ALL_LANGS "Embed all seven dictionaries in the wireless-share web page (default: UI language + English)" OFF)
 option(ZVP_ENABLE_CAPTURE_PROBE "启用静态拍照逆向测绘探针 LD_PRELOAD 钩子" OFF)
 option(ZVP_ENABLE_RAW14_PATCH "启用 RAW 位深运行期补丁（机械/静音 × 单拍/连拍/包围，仅修改 av-cam RAM）" ON)
 option(ZVP_ENABLE_AWB_PATCH "启用白平衡优化运行期补丁（AWB 氛围/白色优先参数，仅修改 av-cam RAM）" ON)
@@ -525,6 +526,9 @@ if(NOT ZVP_BUILD_HOST_TESTS)
     elseif(ZVP_LANG_EN)
         target_compile_definitions(zve10plugin PRIVATE ZVP_LANG_EN=1)
     endif()
+    if(ZVP_SHARE_WEB_ALL_LANGS)
+        target_compile_definitions(zve10plugin PRIVATE ZVP_SHARE_WEB_ALL_LANGS=1)
+    endif()
     if(ZVP_ENABLE_CAPTURE_PROBE)
         target_compile_definitions(zve10plugin PRIVATE ZVP_ENABLE_CAPTURE_PROBE=1)
     endif()
@@ -658,6 +662,40 @@ if(ZVP_BUILD_HOST_TESTS)
     target_compile_options(test_zvp_logic PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(test_zvp_logic PRIVATE m pthread)
     add_test(NAME zvp_logic_tests COMMAND test_zvp_logic)
+    # The WAV round-trip part of this test opens assets/sounds relative to the cwd.
+    set_tests_properties(zvp_logic_tests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    # --- wireless-share web page (web/ -> include/zvp_share_web.h) ---------------
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME zvp_share_web_header
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_share_web_header.py")
+        set_tests_properties(zvp_share_web_header PROPERTIES
+            TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
+    find_program(ZVP_NODE NAMES node nodejs)
+    set(ZVP_WEB_UI_TEST_READY OFF)
+    if(ZVP_NODE AND Python3_Interpreter_FOUND)
+        # Only register it where Playwright *and* its browser are already installed:
+        # a bare CI runner has node but no browser, and a missing one must not fail ctest.
+        execute_process(
+            COMMAND "${ZVP_NODE}" -e
+                "const{chromium}=require('playwright');if(!require('fs').existsSync(chromium.executablePath()))process.exit(1)"
+            RESULT_VARIABLE ZVP_PW_RC OUTPUT_QUIET ERROR_QUIET)
+        if(ZVP_PW_RC EQUAL 0)
+            set(ZVP_WEB_UI_TEST_READY ON)
+        else()
+            message(STATUS "[ZVP] skipping zvp_share_web_ui: Playwright/Chromium not available")
+        endif()
+    endif()
+    if(ZVP_WEB_UI_TEST_READY)
+        # Drives the generated page in headless Chromium.
+        add_test(NAME zvp_share_web_ui
+            COMMAND "${ZVP_NODE}" --test --test-concurrency=1
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/web/ui.test.mjs")
+        set_tests_properties(zvp_share_web_ui PROPERTIES
+            TIMEOUT 1200 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
 
     foreach(lang IN ITEMS en vi ja th id tw)
         string(TOUPPER "${lang}" lang_upper)
