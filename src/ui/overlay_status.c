@@ -3,9 +3,9 @@
 /* ============================================================================
  * 右上角合并状态浮窗（极简无边框，按需重绘）
  *
- * 右上角单行温度浮窗，右侧对齐到原厂电量位，取消方框背景与边框，
- * 取消“机身/电池”等文字标签，用颜色区分两路温度：
- *   [31.6°] [36.7°]
+ * 右上角单行状态浮窗，右侧对齐到原厂电量位，取消方框背景与边框：
+ *   [98%] | [31.6°] [36.7°]
+ *   - 外接供电电量：白（≤30% 琥珀，≤15% 红），仅外部 USB-C 供电时显示
  *   - 机身温度：白（≥50.0°C 琥珀，≥60.0°C 红）
  *   - 电池温度：绿（≥45.0°C 琥珀，≥55.0°C 红）
  * 无底色时用 4 向 1px 黑色文字副本描边保证在画面上的可读性。
@@ -30,6 +30,8 @@
 
 enum {
     OV_AWBL = 0,
+    OV_PCT,
+    OV_SEP,
     OV_BOX,
     OV_BATT,
     OV_ITEM_CNT
@@ -107,6 +109,8 @@ void zvp_ui_overlay_status_build(zvp_ui_t *ui, lv_obj_t *scr)
     lv_obj_add_flag(s_ov.win, LV_OBJ_FLAG_HIDDEN);
 
     ov_item_build(&s_ov.it[OV_AWBL], s_ov.win, ZVP_COLOR_FOCUS_AMBER);
+    ov_item_build(&s_ov.it[OV_PCT], s_ov.win, ZVP_COLOR_WHITE);
+    ov_item_build(&s_ov.it[OV_SEP], s_ov.win, ZVP_COLOR_TEXT_DIS);
     ov_item_build(&s_ov.it[OV_BOX], s_ov.win, ZVP_COLOR_WHITE);
     ov_item_build(&s_ov.it[OV_BATT], s_ov.win, ZVP_COLOR_EDIT_GREEN);
 
@@ -194,6 +198,9 @@ static int32_t ov_gap(int left, int right)
     if (left == OV_AWBL) {
         return 8;
     }
+    if (left == OV_SEP || right == OV_SEP) {
+        return 8;
+    }
     if (left == OV_BOX && right == OV_BATT) {
         return 6;
     }
@@ -203,7 +210,7 @@ static int32_t ov_gap(int left, int right)
 /* 从右向左对齐到原厂电池位右缘；只做增量摆放，位置不变不触碰对象 */
 static void ov_relayout(void)
 {
-    static const int k_order[OV_ITEM_CNT] = { OV_AWBL, OV_BOX, OV_BATT };
+    static const int k_order[OV_ITEM_CNT] = { OV_AWBL, OV_PCT, OV_SEP, OV_BOX, OV_BATT };
     int seq[OV_ITEM_CNT];
     int n = 0;
     int32_t total = 0;
@@ -269,6 +276,26 @@ void zvp_ui_overlay_status_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         return;
     }
 
+    /* 外接供电电量：仅外部 USB-C 供电（原厂隐藏电池图标）且电量有效时显示 */
+    int pct = rt->battery_percent;
+    if (pct < 0) {
+        pct = 0;
+    }
+    if (pct > 100) {
+        pct = 100;
+    }
+    bool pct_vis = rt->battery_external_power && rt->battery_percent >= 0;
+    ov_set_vis(&s_ov.it[OV_PCT], pct_vis);
+    if (pct_vis) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%d%%", pct);
+        ov_set_text(&s_ov.it[OV_PCT], buf);
+        ov_set_color(&s_ov.it[OV_PCT],
+                     (pct <= 15) ? ZVP_COLOR_DANGER_RED
+                     : (pct <= 30) ? ZVP_COLOR_FOCUS_AMBER
+                                   : ZVP_COLOR_WHITE);
+    }
+
     /* AWB 锁定指示（琥珀色 "AWB-L"）与机身/电池温度数值 */
 #if ZVP_FEAT_REC_LOCK
     bool awbl_vis = !rt->input.playback_active &&
@@ -305,6 +332,13 @@ void zvp_ui_overlay_status_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                      (rt->temp_batt_c10 >= 550) ? ZVP_COLOR_DANGER_RED
                      : (rt->temp_batt_c10 >= 450) ? ZVP_COLOR_FOCUS_AMBER
                                                   : ZVP_COLOR_EDIT_GREEN);
+    }
+
+    /* 供电电量与温度同时存在时用暗灰竖线分隔 */
+    bool sep_vis = pct_vis && (box_vis || batt_vis);
+    ov_set_vis(&s_ov.it[OV_SEP], sep_vis);
+    if (sep_vis) {
+        ov_set_text(&s_ov.it[OV_SEP], "|");
     }
 
     ov_relayout();

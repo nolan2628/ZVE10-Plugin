@@ -2117,6 +2117,7 @@ static void zvp_on_preload_init(void)
 {
     __atomic_store_n(&s_is_im_process, false, __ATOMIC_RELEASE);
     memset(&g_rt, 0, sizeof(g_rt));
+    g_rt.battery_percent = -1;
     g_rt.temp_box_c10 = -1;
     g_rt.temp_batt_c10 = -1;
 #if ZVP_FEAT_ZOOM_LEVER
@@ -2624,11 +2625,51 @@ static void drain_keylog(void)
     }
 }
 
+/* 外部供电电量浮窗：周期读取原厂电源模型
+ *   - 外部 USB-C 供电判定：model 0x84 / info 1 / key 0x101（0=无,1=USB数据口,2=外部电源）
+ *   - 电池百分比：        model 7    / info 1 / key 0x10c
+ * 仅在外部供电且读到有效电量时显示；值变化才触发浮窗刷新。 */
+static void zvp_battery_poll_tick(uint64_t now)
+{
+    static uint64_t last_ms = 0u;
+    if (last_ms != 0u && (now - last_ms) < 1000u) {
+        return;
+    }
+    last_ms = now;
+
+    int usb_type = -1;
+    int pct = -1;
+    bool ok_u = zvp_hal_model_query_int(0x84, 1, 0x101ul, &usb_type);
+    bool ok_p = zvp_hal_model_query_int(7, 1, 0x10cul, &pct);
+
+    bool changed = false;
+    if (ok_u) {
+        bool ext = (usb_type >= 2);
+        if (ext != g_rt.battery_external_power) {
+            g_rt.battery_external_power = ext;
+            changed = true;
+        }
+    }
+    if (ok_p && pct >= 0 && pct <= 100) {
+        if (pct != g_rt.battery_percent) {
+            g_rt.battery_percent = pct;
+            changed = true;
+        }
+    }
+    if (changed) {
+        zvp_logf("[bat_ovr] ext=%d pct=%d usb_type=%d ok_u=%d ok_p=%d",
+                 g_rt.battery_external_power ? 1 : 0, g_rt.battery_percent,
+                 usb_type, ok_u ? 1 : 0, ok_p ? 1 : 0);
+        zvp_ui_sync_overlay(&g_rt.ui);
+    }
+}
+
 static void runtime_on_animate_at(uint64_t now)
 {
     if (!g_rt.plugin_active) {
         return;
     }
+    zvp_battery_poll_tick(now);
     if (g_rt.guard_cleared) {
         zvp_temp_monitor_launch();
     }
@@ -2962,6 +3003,8 @@ static void runtime_on_animate_at(uint64_t now)
 #endif
     bool overlay_active = zvp_input_has_active_overlay(&g_rt.input) || safety_toast_active ||
                           pbf_active;
+    bool battery_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
+                                  g_rt.battery_external_power && g_rt.battery_percent >= 0;
     bool temp_overlay_active = !g_rt.input.menu_visible && !g_rt.input.lut_drawer_open &&
                                g_rt.temp_display_enabled && g_rt.temp_valid;
 #if ZVP_FEAT_REC_LOCK
@@ -2985,8 +3028,8 @@ static void runtime_on_animate_at(uint64_t now)
 #else
     bool lut_badge_overlay_active = false;
 #endif
-    bool status_overlay_active = temp_overlay_active || awbl_overlay_active ||
-                                 lut_badge_overlay_active;
+    bool status_overlay_active = battery_overlay_active || temp_overlay_active ||
+                                 awbl_overlay_active || lut_badge_overlay_active;
     bool any_display_active = overlay_active || status_overlay_active || pose_overlay_active;
 #if ZVP_FEAT_ASPECT
     bool aspect_active = zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible);
