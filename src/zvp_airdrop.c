@@ -42,11 +42,19 @@ typedef int (*fn_ad_upm_clr_dis_apo_t)(uint32_t id);
 #define AD_NVRAM_PATH    "/usr/share/network/nvram/2_4GHz_high_5GHz_high/bcm4339_H_H_09.txt"
 #define AD_GPIO_IOCTL    0xc0104702UL
 
-static const char *const k_ad_files[4] = {
+static const char *const k_ad_ram_files[4] = {
     "bcm4339_nexmon.bin",
     "zve10_ad_probe.elf",
     "owl.elf",
     "zve10_airdrop.elf",
+};
+
+/* Sony libInfraFsys (PrFILE2) requires strict 8.3 filenames when writing to SD */
+static const char *const k_ad_sd_files[4] = {
+    "BCM4339.BIN",
+    "ADPROBE.ELF",
+    "OWL.ELF",
+    "AIRDROP.ELF",
 };
 
 static const uint8_t k_ad_exec[4] = { 0u, 1u, 1u, 1u };
@@ -233,12 +241,12 @@ static void ad_kill_pid(pid_t *ppid)
 static char ad_find_sd_drive_char(void)
 {
     uint32_t drv = zvp_hal_get_mount_drives();
-    /* ZV-E10 real SD card slot is B: (bit 1, 0x02); A: (bit 0) is internal virtual drive */
+    /* When SD card is inserted (drives=0x3), A: holds DCIM on ZV-E10; fallback B:..Z: */
+    if (drv & 0x01u) return 'A';
     if (drv & 0x02u) return 'B';
     for (uint32_t d = 2u; d < 26u; ++d) {
         if (drv & (1u << d)) return (char)('A' + d);
     }
-    if (drv & 0x01u) return 'A';
     return 0;
 }
 
@@ -328,8 +336,8 @@ static void *ad_sd_sync_worker(void *arg)
     int ok_cnt = 0;
     for (int i = 0; i < 4; ++i) {
         char src[96], dst[96];
-        snprintf(src, sizeof(src), "%s/%s", AD_SYNC_DIR, k_ad_files[i]);
-        snprintf(dst, sizeof(dst), "%s/%s", dir_ad, k_ad_files[i]);
+        snprintf(src, sizeof(src), "%s/%s", AD_SYNC_DIR, k_ad_ram_files[i]);
+        snprintf(dst, sizeof(dst), "%s/%s", dir_ad, k_ad_sd_files[i]);
         if (access(src, R_OK) != 0) continue;
         int rc = ad_copy_posix_to_sd(src, dir_ad, dst);
         zvp_logf("[airdrop] sd_sync %s -> %s rc=%d", src, dst, rc);
@@ -373,7 +381,7 @@ static int ad_ensure_assets_in_ram(void)
     bool all_present = true;
     for (int i = 0; i < 4; ++i) {
         char p[96];
-        snprintf(p, sizeof(p), "%s/%s", AD_RUN_DIR, k_ad_files[i]);
+        snprintf(p, sizeof(p), "%s/%s", AD_RUN_DIR, k_ad_ram_files[i]);
         if (access(p, k_ad_exec[i] ? X_OK : R_OK) != 0) {
             all_present = false;
             break;
@@ -389,18 +397,18 @@ static int ad_ensure_assets_in_ram(void)
     ad_set_status(ZVP_AD_STARTING, 0, "Loading AirDrop from SD...");
     for (int i = 0; i < 4; ++i) {
         char dst[96], src[96];
-        snprintf(dst, sizeof(dst), "%s/%s", AD_RUN_DIR, k_ad_files[i]);
+        snprintf(dst, sizeof(dst), "%s/%s", AD_RUN_DIR, k_ad_ram_files[i]);
         if (access(dst, k_ad_exec[i] ? X_OK : R_OK) == 0) continue;
-        snprintf(src, sizeof(src), "%c:/ZVP/AIRDROP/%s", drv, k_ad_files[i]);
+        snprintf(src, sizeof(src), "%c:/ZVP/AIRDROP/%s", drv, k_ad_sd_files[i]);
         int rc = ad_copy_sd_to_posix(src, dst, k_ad_exec[i] != 0u);
-        if (rc != 0 && drv != 'A') {
-            snprintf(src, sizeof(src), "A:/ZVP/AIRDROP/%s", k_ad_files[i]);
+        if (rc != 0) {
+            snprintf(src, sizeof(src), "%c:/ZVP/AIRDROP/%s", (drv == 'A') ? 'B' : 'A', k_ad_sd_files[i]);
             rc = ad_copy_sd_to_posix(src, dst, k_ad_exec[i] != 0u);
         }
         if (rc != 0) {
             zvp_logf("[airdrop] missing %s (rc=%d)", src, rc);
             char emsg[80];
-            snprintf(emsg, sizeof(emsg), "Missing SD /ZVP/AIRDROP/%s", k_ad_files[i]);
+            snprintf(emsg, sizeof(emsg), "Missing SD /ZVP/AIRDROP/%s", k_ad_sd_files[i]);
             ad_set_status(ZVP_AD_ERR, 0, emsg);
             return rc;
         }
