@@ -792,11 +792,30 @@ static void on_ad_peer_clicked(lv_event_t *e)
     }
 }
 
+static void on_ad_peer_toggle_clicked(lv_event_t *e)
+{
+    uint32_t idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    zvp_airdrop_toggle_peer_select(idx);
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) zvp_ui_refresh(&rt->ui);
+}
+
+static void on_ad_send_selected_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) {
+        (void)zvp_airdrop_send_to_selected(rt);
+        zvp_ui_refresh(&rt->ui);
+    }
+}
+
 static bool ad_peers_differ(const zvp_ad_snapshot_t *snap)
 {
     if (snap->peer_count != s_sh.ad_row_cnt) return true;
     for (uint32_t i = 0u; i < snap->peer_count; ++i) {
         if (snap->peers[i].port != s_sh.ad_cached_peers[i].port ||
+            snap->peers[i].selected != s_sh.ad_cached_peers[i].selected ||
             strcmp(snap->peers[i].ipv6, s_sh.ad_cached_peers[i].ipv6) != 0 ||
             strcmp(snap->peers[i].name, s_sh.ad_cached_peers[i].name) != 0) {
             return true;
@@ -814,20 +833,59 @@ static void share_ad_rebuild_list(const zvp_ad_snapshot_t *snap)
 
     uint32_t n = snap->peer_count;
     if (n > ZVP_AD_MAX_PEERS) n = ZVP_AD_MAX_PEERS;
+
+    /* When 2+ devices are found, show a 1-tap "Send to Selected (K/N)" multi-device button at top */
+    if (n >= 2u) {
+        uint32_t sel_cnt = 0u;
+        for (uint32_t i = 0u; i < n; ++i) {
+            if (snap->peers[i].selected) sel_cnt++;
+        }
+        lv_obj_t *ball = lv_button_create(s_sh.ad_list);
+        lv_obj_set_size(ball, 608, 44);
+        zvp_ui_style_m1_mini_btn(ball, sel_cnt > 0u ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_NEUTRAL);
+        lv_obj_add_event_cb(ball, on_ad_send_selected_clicked, LV_EVENT_CLICKED, NULL);
+        char abuf[64];
+        snprintf(abuf, sizeof(abuf), "Send Photo to Selected (%u/%u) >>",
+                 (unsigned)sel_cnt, (unsigned)n);
+        lv_obj_t *la = zvp_ui_make_label(ball, abuf, &zvp_font_zh18,
+                                         sel_cnt > 0u ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_TEXT_SUB);
+        lv_obj_center(la);
+    }
+
     for (uint32_t i = 0u; i < n; ++i) {
         s_sh.ad_cached_peers[i] = snap->peers[i];
-        lv_obj_t *row = lv_button_create(s_sh.ad_list);
-        lv_obj_set_size(row, 608, 50);
+        lv_obj_t *cont = lv_obj_create(s_sh.ad_list);
+        lv_obj_set_size(cont, 608, 48);
+        lv_obj_set_style_bg_opa(cont, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(cont, 0, 0);
+        lv_obj_set_style_pad_all(cont, 0, 0);
+        lv_obj_clear_flag(cont, LV_OBJ_FLAG_SCROLLABLE);
+
+        /* Left multi-send checkbox toggle ([x] / [ ]) */
+        lv_obj_t *chk = lv_button_create(cont);
+        lv_obj_set_pos(chk, 0, 0);
+        lv_obj_set_size(chk, 48, 48);
+        zvp_ui_style_m1_mini_btn(chk, snap->peers[i].selected ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_NEUTRAL);
+        lv_obj_add_event_cb(chk, on_ad_peer_toggle_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+        lv_obj_t *lchk = zvp_ui_make_label(chk, snap->peers[i].selected ? "[x]" : "[ ]",
+                                           &zvp_font_zh18,
+                                           snap->peers[i].selected ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_TEXT_SUB);
+        lv_obj_center(lchk);
+
+        /* Main device button: 1-tap instant send to this single device */
+        lv_obj_t *row = lv_button_create(cont);
+        lv_obj_set_pos(row, 54, 0);
+        lv_obj_set_size(row, 554, 48);
         zvp_ui_style_m1_row(row);
         lv_obj_add_event_cb(row, on_ad_peer_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
 
         lv_obj_t *ln = zvp_ui_make_label(row, snap->peers[i].name, &zvp_font_zh20, ZVP_COLOR_WHITE);
-        lv_obj_set_pos(ln, 14, 13);
-        lv_obj_set_width(ln, 470);
+        lv_obj_set_pos(ln, 14, 12);
+        lv_obj_set_width(ln, 424);
         lv_label_set_long_mode(ln, LV_LABEL_LONG_CLIP);
 
         lv_obj_t *ls = zvp_ui_make_label(row, "Send >", &zvp_font_zh18, ZVP_COLOR_FOCUS_AMBER);
-        lv_obj_set_pos(ls, 504, 14);
+        lv_obj_set_pos(ls, 450, 13);
         lv_obj_set_width(ls, 90);
         lv_obj_set_style_text_align(ls, LV_TEXT_ALIGN_RIGHT, 0);
 

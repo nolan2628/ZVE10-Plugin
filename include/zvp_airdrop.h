@@ -25,6 +25,7 @@ typedef struct zvp_ad_peer {
     char     ipv6[48];
     uint16_t port;
     char     name[64];
+    bool     selected;
 } zvp_ad_peer_t;
 
 typedef struct zvp_ad_photo {
@@ -64,6 +65,12 @@ void zvp_airdrop_step_photo(int delta);
 
 /* Send currently selected SD JPEG to discovered peer index (async worker thread) */
 int  zvp_airdrop_send_to_peer(struct zvp_runtime *rt, uint32_t peer_idx);
+
+/* Toggle multi-send checkbox for a discovered peer */
+void zvp_airdrop_toggle_peer_select(uint32_t peer_idx);
+
+/* Send currently selected SD JPEG to ALL checked peers sequentially (async worker thread) */
+int  zvp_airdrop_send_to_selected(struct zvp_runtime *rt);
 
 /* Stop AirDrop cleanly (kills owl/client, disables BLE + Wi-Fi) */
 void zvp_airdrop_stop(bool allow_fork);

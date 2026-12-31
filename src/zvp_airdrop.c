@@ -568,6 +568,7 @@ static void ad_add_or_update_peer(const char *ipv6, uint16_t port, const char *n
         snprintf(p->ipv6, sizeof(p->ipv6), "%s", ipv6);
         p->port = port;
         snprintf(p->name, sizeof(p->name), "%s", name);
+        p->selected = true;
         if (s_ad.scanning && !s_ad.sending) {
             snprintf(s_ad.status_text, sizeof(s_ad.status_text),
                      "Live: %u device(s) - Tap to send", (unsigned)s_ad.peer_count);
@@ -712,7 +713,8 @@ static void *ad_scan_worker(void *arg)
 
 typedef struct ad_send_args {
     zvp_runtime_t *rt;
-    zvp_ad_peer_t  peer;
+    zvp_ad_peer_t  targets[ZVP_AD_MAX_PEERS];
+    uint32_t       target_count;
     zvp_ad_photo_t photo;
 } ad_send_args_t;
 
@@ -754,11 +756,17 @@ static void *ad_sd_feeder_worker(void *arg)
     return NULL;
 }
 
-static void *ad_send_worker(void *arg)
+static int ad_send_one_target(zvp_runtime_t *rt, const zvp_ad_peer_t *peer,
+                              const zvp_ad_photo_t *photo,
+                              uint32_t idx, uint32_t total,
+                              unsigned long *out_avg_kbps, bool *out_declined)
 {
-    ad_send_args_t *sa = (ad_send_args_t *)arg;
+    char pfx[16] = { 0 };
+    if (total > 1u) {
+        snprintf(pfx, sizeof(pfx), "[%u/%u] ", (unsigned)(idx + 1u), (unsigned)total);
+    }
     char msg[ZVP_AD_STATUS_LEN];
-    snprintf(msg, sizeof(msg), "Connecting to %s...", sa->peer.name);
+    snprintf(msg, sizeof(msg), "%sConnecting to %s...", pfx, peer->name);
     ad_set_status(ZVP_AD_SENDING, 0, msg);
 
     int in_pipe[2] = { -1, -1 };
@@ -766,15 +774,12 @@ static void *ad_send_worker(void *arg)
     if (pipe(in_pipe) != 0 || pipe(out_pipe) != 0) {
         if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
         if (out_pipe[0] >= 0) { close(out_pipe[0]); close(out_pipe[1]); }
-        ad_set_status(ZVP_AD_ERR, 0, "Pipe creation failed");
-        pthread_mutex_lock(&s_ad.lock); s_ad.sending = false; pthread_mutex_unlock(&s_ad.lock);
-        free(sa);
-        return NULL;
+        return -EIO;
     }
 
     char port_s[16], size_s[32];
-    snprintf(port_s, sizeof(port_s), "%u", (unsigned)sa->peer.port);
-    snprintf(size_s, sizeof(size_s), "%llu", (unsigned long long)sa->photo.size_bytes);
+    snprintf(port_s, sizeof(port_s), "%u", (unsigned)peer->port);
+    snprintf(size_s, sizeof(size_s), "%llu", (unsigned long long)photo->size_bytes);
 
     pid_t pid = fork();
     if (pid == 0) {
@@ -788,9 +793,9 @@ static void *ad_send_worker(void *arg)
         const char *const argv[] = {
             AD_RUN_DIR "/zve10_airdrop.elf",
             "direct-pipe",
-            sa->peer.ipv6,
+            peer->ipv6,
             port_s,
-            sa->photo.name,
+            photo->name,
             size_s,
             NULL
         };
@@ -801,10 +806,7 @@ static void *ad_send_worker(void *arg)
     if (pid < 0) {
         close(in_pipe[0]); close(in_pipe[1]);
         close(out_pipe[0]); close(out_pipe[1]);
-        ad_set_status(ZVP_AD_ERR, 0, "Send fork failed");
-        pthread_mutex_lock(&s_ad.lock); s_ad.sending = false; pthread_mutex_unlock(&s_ad.lock);
-        free(sa);
-        return NULL;
+        return -errno;
     }
 
     close(in_pipe[0]);
@@ -816,9 +818,9 @@ static void *ad_send_worker(void *arg)
     /* Spawn feeder thread to stream SD card JPEG -> child stdin (zero /tmp RAM!) */
     ad_feeder_args_t *fa = (ad_feeder_args_t *)calloc(1u, sizeof(*fa));
     if (fa) {
-        fa->rt = sa->rt;
-        snprintf(fa->sd_path, sizeof(fa->sd_path), "%s", sa->photo.path);
-        fa->fsize = sa->photo.size_bytes;
+        fa->rt = rt;
+        snprintf(fa->sd_path, sizeof(fa->sd_path), "%s", photo->path);
+        fa->fsize = photo->size_bytes;
         fa->pipe_wfd = in_pipe[1];
         fn_ad_pt_create_t fn_cr = (fn_ad_pt_create_t)dlsym(RTLD_DEFAULT, "pthread_create");
         fn_ad_pt_detach_t fn_det = (fn_ad_pt_detach_t)dlsym(RTLD_DEFAULT, "pthread_detach");
@@ -841,10 +843,10 @@ static void *ad_send_worker(void *arg)
         char line[256];
         while (!s_ad.cancel_req && fgets(line, sizeof(line), fp)) {
             if (strncmp(line, "AD_STATE:ASKING", 15) == 0) {
-                snprintf(msg, sizeof(msg), "Tap Accept on %s!", sa->peer.name);
+                snprintf(msg, sizeof(msg), "%sTap Accept on %s!", pfx, peer->name);
                 ad_set_status(ZVP_AD_SENDING, 0, msg);
             } else if (strncmp(line, "AD_STATE:UPLOADING", 18) == 0) {
-                snprintf(msg, sizeof(msg), "Sending %s (0%%)...", sa->photo.name);
+                snprintf(msg, sizeof(msg), "%sSending %s (0%%)...", pfx, photo->name);
                 ad_set_status(ZVP_AD_SENDING, 0, msg);
             } else if (strncmp(line, "AD_PROGRESS:", 12) == 0) {
                 int pct = atoi(line + 12);
@@ -852,12 +854,12 @@ static void *ad_send_worker(void *arg)
                 int kbps_i = colon ? atoi(colon + 1) : 0;
                 unsigned long kbps = (kbps_i > 0) ? (unsigned long)kbps_i : 0UL;
                 if (kbps >= 1024UL) {
-                    snprintf(msg, sizeof(msg), "Sending %d%% (%lu.%lu MB/s)...",
-                             pct, kbps / 1024UL, ((kbps % 1024UL) * 10UL) / 1024UL);
+                    snprintf(msg, sizeof(msg), "%sSending %d%% (%lu.%lu MB/s)",
+                             pfx, pct, kbps / 1024UL, ((kbps % 1024UL) * 10UL) / 1024UL);
                 } else if (kbps > 0UL) {
-                    snprintf(msg, sizeof(msg), "Sending %d%% (%lu KB/s)...", pct, kbps);
+                    snprintf(msg, sizeof(msg), "%sSending %d%% (%lu KB/s)", pfx, pct, kbps);
                 } else {
-                    snprintf(msg, sizeof(msg), "Sending %s (%d%%)...", sa->photo.name, pct);
+                    snprintf(msg, sizeof(msg), "%sSending %d%%...", pfx, pct);
                 }
                 ad_set_status(ZVP_AD_SENDING, pct, msg);
             } else if (strncmp(line, "AD_STATE:OK", 11) == 0) {
@@ -877,28 +879,71 @@ static void *ad_send_worker(void *arg)
 
     if (s_ad.cancel_req) {
         ad_kill_pid(&s_ad.send_pid);
-    } else {
-        int st = 0;
-        (void)waitpid(pid, &st, 0);
-        pthread_mutex_lock(&s_ad.lock);
-        s_ad.send_pid = -1;
-        pthread_mutex_unlock(&s_ad.lock);
-        if (ok || (WIFEXITED(st) && WEXITSTATUS(st) == 0)) {
-            if (avg_kbps >= 1024UL) {
-                snprintf(msg, sizeof(msg), "Sent %s (%lu.%lu MB/s)!",
-                         sa->photo.name, avg_kbps / 1024UL, ((avg_kbps % 1024UL) * 10UL) / 1024UL);
-            } else if (avg_kbps > 0UL) {
-                snprintf(msg, sizeof(msg), "Sent %s (%lu KB/s)!", sa->photo.name, avg_kbps);
-            } else {
-                snprintf(msg, sizeof(msg), "Sent %s to %s!", sa->photo.name, sa->peer.name);
-            }
-            ad_set_status(ZVP_AD_OK, 100, msg);
-        } else if (declined) {
-            snprintf(msg, sizeof(msg), "Declined by %s", sa->peer.name);
-            ad_set_status(ZVP_AD_ERR, 0, msg);
+        return -ECANCELED;
+    }
+    int st = 0;
+    (void)waitpid(pid, &st, 0);
+    pthread_mutex_lock(&s_ad.lock);
+    s_ad.send_pid = -1;
+    pthread_mutex_unlock(&s_ad.lock);
+    if (out_avg_kbps) *out_avg_kbps = avg_kbps;
+    if (out_declined) *out_declined = declined;
+    return (ok || (WIFEXITED(st) && WEXITSTATUS(st) == 0)) ? 0 : -EIO;
+}
+
+static void *ad_send_worker(void *arg)
+{
+    ad_send_args_t *sa = (ad_send_args_t *)arg;
+    char msg[ZVP_AD_STATUS_LEN];
+    uint32_t ok_cnt = 0u;
+    bool last_declined = false;
+    unsigned long last_kbps = 0UL;
+
+    for (uint32_t i = 0u; i < sa->target_count && !s_ad.cancel_req; ++i) {
+        unsigned long kbps = 0UL;
+        bool dec = false;
+        int rc = ad_send_one_target(sa->rt, &sa->targets[i], &sa->photo,
+                                    i, sa->target_count, &kbps, &dec);
+        if (rc == 0) {
+            ok_cnt++;
+            last_kbps = kbps;
         } else {
-            snprintf(msg, sizeof(msg), "Send failed - tap Scan and retry");
-            ad_set_status(ZVP_AD_ERR, 0, msg);
+            last_declined = dec;
+        }
+    }
+
+    if (!s_ad.cancel_req) {
+        if (sa->target_count == 1u) {
+            if (ok_cnt == 1u) {
+                if (last_kbps >= 1024UL) {
+                    snprintf(msg, sizeof(msg), "Sent %s (%lu.%lu MB/s)!",
+                             sa->photo.name, last_kbps / 1024UL, ((last_kbps % 1024UL) * 10UL) / 1024UL);
+                } else if (last_kbps > 0UL) {
+                    snprintf(msg, sizeof(msg), "Sent %s (%lu KB/s)!", sa->photo.name, last_kbps);
+                } else {
+                    snprintf(msg, sizeof(msg), "Sent %s to %s!", sa->photo.name, sa->targets[0].name);
+                }
+                ad_set_status(ZVP_AD_OK, 100, msg);
+            } else if (last_declined) {
+                snprintf(msg, sizeof(msg), "Declined by %s", sa->targets[0].name);
+                ad_set_status(ZVP_AD_ERR, 0, msg);
+            } else {
+                snprintf(msg, sizeof(msg), "Send failed - tap Scan and retry");
+                ad_set_status(ZVP_AD_ERR, 0, msg);
+            }
+        } else {
+            if (ok_cnt == sa->target_count) {
+                snprintf(msg, sizeof(msg), "Sent to ALL %u/%u devices!",
+                         (unsigned)ok_cnt, (unsigned)sa->target_count);
+                ad_set_status(ZVP_AD_OK, 100, msg);
+            } else if (ok_cnt > 0u) {
+                snprintf(msg, sizeof(msg), "Sent to %u/%u devices",
+                         (unsigned)ok_cnt, (unsigned)sa->target_count);
+                ad_set_status(ZVP_AD_OK, 100, msg);
+            } else {
+                snprintf(msg, sizeof(msg), "Multi-send failed (0/%u)", (unsigned)sa->target_count);
+                ad_set_status(ZVP_AD_ERR, 0, msg);
+            }
         }
     }
 
@@ -1027,6 +1072,33 @@ int zvp_airdrop_rescan(struct zvp_runtime *rt)
     return zvp_airdrop_start_scan(rt);
 }
 
+void zvp_airdrop_toggle_peer_select(uint32_t peer_idx)
+{
+    pthread_mutex_lock(&s_ad.lock);
+    if (peer_idx < s_ad.peer_count) {
+        s_ad.peers[peer_idx].selected = !s_ad.peers[peer_idx].selected;
+    }
+    pthread_mutex_unlock(&s_ad.lock);
+}
+
+#if !defined(ZVP_HOST_TEST)
+static int ad_launch_send_args(ad_send_args_t *sa, pid_t scan_to_stop)
+{
+    if (scan_to_stop > 1) {
+        kill(scan_to_stop, SIGTERM);
+    }
+    int rc = ad_spawn_detached(ad_send_worker, sa);
+    if (rc != 0) {
+        free(sa);
+        pthread_mutex_lock(&s_ad.lock);
+        s_ad.sending = false;
+        s_ad.state = ZVP_AD_ERR;
+        pthread_mutex_unlock(&s_ad.lock);
+    }
+    return rc;
+}
+#endif
+
 int zvp_airdrop_send_to_peer(struct zvp_runtime *rt, uint32_t peer_idx)
 {
 #if defined(ZVP_HOST_TEST)
@@ -1054,9 +1126,9 @@ int zvp_airdrop_send_to_peer(struct zvp_runtime *rt, uint32_t peer_idx)
         return -ENOMEM;
     }
     sa->rt = rt;
-    sa->peer = s_ad.peers[peer_idx];
+    sa->targets[0] = s_ad.peers[peer_idx];
+    sa->target_count = 1u;
     sa->photo = s_ad.photos[s_ad.photo_index];
-    /* Immediately pause background realtime scanner (<5ms) so upload gets 100% bandwidth! */
     s_ad.stop_scan_req = true;
     pid_t sp = s_ad.scan_pid;
     s_ad.scan_pid = -1;
@@ -1065,20 +1137,54 @@ int zvp_airdrop_send_to_peer(struct zvp_runtime *rt, uint32_t peer_idx)
     s_ad.state = ZVP_AD_SENDING;
     s_ad.progress_pct = 0;
     pthread_mutex_unlock(&s_ad.lock);
+    return ad_launch_send_args(sa, sp);
+#endif
+}
 
-    if (sp > 1) {
-        kill(sp, SIGTERM);
+int zvp_airdrop_send_to_selected(struct zvp_runtime *rt)
+{
+#if defined(ZVP_HOST_TEST)
+    (void)rt;
+    return 0;
+#else
+    pthread_mutex_lock(&s_ad.lock);
+    if (s_ad.starting || s_ad.sending) {
+        pthread_mutex_unlock(&s_ad.lock);
+        return -EBUSY;
     }
-
-    int rc = ad_spawn_detached(ad_send_worker, sa);
-    if (rc != 0) {
-        free(sa);
-        pthread_mutex_lock(&s_ad.lock);
-        s_ad.sending = false;
+    if (!s_ad.photos || s_ad.photo_count == 0u) {
+        snprintf(s_ad.status_text, sizeof(s_ad.status_text), "No JPG photo on SD card");
         s_ad.state = ZVP_AD_ERR;
         pthread_mutex_unlock(&s_ad.lock);
+        return -ENOENT;
     }
-    return rc;
+    ad_send_args_t *sa = (ad_send_args_t *)calloc(1u, sizeof(*sa));
+    if (!sa) {
+        pthread_mutex_unlock(&s_ad.lock);
+        return -ENOMEM;
+    }
+    sa->rt = rt;
+    sa->photo = s_ad.photos[s_ad.photo_index];
+    for (uint32_t i = 0u; i < s_ad.peer_count && sa->target_count < ZVP_AD_MAX_PEERS; ++i) {
+        if (s_ad.peers[i].selected) {
+            sa->targets[sa->target_count++] = s_ad.peers[i];
+        }
+    }
+    if (sa->target_count == 0u) {
+        free(sa);
+        snprintf(s_ad.status_text, sizeof(s_ad.status_text), "Select at least 1 device");
+        pthread_mutex_unlock(&s_ad.lock);
+        return -EINVAL;
+    }
+    s_ad.stop_scan_req = true;
+    pid_t sp = s_ad.scan_pid;
+    s_ad.scan_pid = -1;
+    s_ad.sending = true;
+    s_ad.cancel_req = false;
+    s_ad.state = ZVP_AD_SENDING;
+    s_ad.progress_pct = 0;
+    pthread_mutex_unlock(&s_ad.lock);
+    return ad_launch_send_args(sa, sp);
 #endif
 }
 
