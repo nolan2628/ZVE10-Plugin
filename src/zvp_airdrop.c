@@ -71,6 +71,7 @@ typedef struct zvp_ad_ctx {
     pthread_mutex_t lock;
     zvp_ad_state_t  state;
     bool            starting;
+    bool            stopping;
     bool            scanning;
     bool            sending;
     bool            cancel_req;
@@ -89,6 +90,7 @@ typedef struct zvp_ad_ctx {
     pid_t           owl_pid;
     pid_t           scan_pid;
     pid_t           send_pid;
+    pid_t           ble_pid;
     uint32_t        upm_apo_id;
     bool            upm_apo_disabled;
 } zvp_ad_ctx_t;
@@ -106,6 +108,10 @@ static bool s_ram_synced = false;
 static void ad_set_status(zvp_ad_state_t st, int pct, const char *msg)
 {
     pthread_mutex_lock(&s_ad.lock);
+    if (s_ad.cancel_req) {
+        pthread_mutex_unlock(&s_ad.lock);
+        return;
+    }
     s_ad.state = st;
     if (pct >= 0) s_ad.progress_pct = pct;
     if (msg) snprintf(s_ad.status_text, sizeof(s_ad.status_text), "%s", msg);
@@ -113,6 +119,52 @@ static void ad_set_status(zvp_ad_state_t st, int pct, const char *msg)
 }
 
 #if !defined(ZVP_HOST_TEST)
+
+static pthread_mutex_t s_stack_lock = PTHREAD_MUTEX_INITIALIZER;
+static pid_t s_module_pid = -1;
+
+static bool ad_cancelled(void)
+{
+    pthread_mutex_lock(&s_ad.lock);
+    bool cancelled = s_ad.cancel_req;
+    pthread_mutex_unlock(&s_ad.lock);
+    return cancelled;
+}
+
+/* Module entry/exit may block in the SDIO driver. Keep it outside im.elf,
+ * bound the wait, and never overlap another operation with a stuck child.
+ * Caller holds s_stack_lock; child only uses syscall and _exit after fork. */
+static int ad_module_call(long nr, unsigned long a, unsigned long b,
+                          unsigned long c)
+{
+    if (s_module_pid > 1) {
+        pid_t got = waitpid(s_module_pid, NULL, WNOHANG);
+        if (got == 0 || (got < 0 && errno != ECHILD)) return -EBUSY;
+        s_module_pid = -1;
+    }
+    pid_t pid = fork();
+    if (pid < 0) return -errno;
+    if (pid == 0) {
+        long rc = syscall(nr, a, b, c);
+        _exit(rc == 0 ? 0 : (errno > 0 && errno < 256 ? errno : EIO));
+    }
+    s_module_pid = pid;
+    for (int i = 0; i < 150; ++i) {
+        int st = 0;
+        pid_t got = waitpid(pid, &st, WNOHANG);
+        if (got == pid) {
+            s_module_pid = -1;
+            return WIFEXITED(st) ? -WEXITSTATUS(st) : -EIO;
+        }
+        if (got < 0 && errno != EINTR) return -errno;
+        usleep(100000);
+    }
+    kill(pid, SIGKILL);
+    /* A task in uninterruptible kernel sleep may not exit yet. Retain its
+     * PID and refuse subsequent module/power operations until it is reaped. */
+    zvp_logf("[airdrop] module syscall %ld timed out (pid=%d)", nr, (int)pid);
+    return -ETIMEDOUT;
+}
 
 static int ad_gpio_set(uint32_t port, uint32_t pin, uint32_t val)
 {
@@ -183,9 +235,9 @@ static int ad_insmod_ko(const char *ko_path, const char *opts)
         off += (size_t)n;
     }
     close(fd);
-    errno = 0;
-    long rc = syscall(SYS_init_module, buf, (unsigned long)sz, opts ? opts : "");
-    int err = (rc == 0) ? 0 : -(errno > 0 ? errno : EFAULT);
+    zvp_logf("[airdrop] loading %s", ko_path);
+    int err = ad_module_call(SYS_init_module, (unsigned long)buf,
+                             (unsigned long)sz, (unsigned long)(opts ? opts : ""));
     free(buf);
     if (err == -EEXIST) err = 0;
     zvp_logf("[airdrop] insmod %s -> %d", ko_path, err);
@@ -196,16 +248,27 @@ static int ad_insmod_ko(const char *ko_path, const char *opts)
 #endif
 }
 
-static void ad_rmmod_retry(const char *mod, const char *sys_path)
+static int ad_rmmod_retry(const char *mod, const char *sys_path)
 {
 #if defined(SYS_delete_module)
     for (int i = 0; i < 8; ++i) {
-        if (access(sys_path, F_OK) != 0) return;
-        if (syscall(SYS_delete_module, mod, O_NONBLOCK) == 0) return;
+        /* Check an outstanding syscall even if sysfs has already vanished. */
+        if (s_module_pid > 1) {
+            pid_t got = waitpid(s_module_pid, NULL, WNOHANG);
+            if (got == 0 || (got < 0 && errno != ECHILD)) return -EBUSY;
+            s_module_pid = -1;
+        }
+        if (access(sys_path, F_OK) != 0) return 0;
+        zvp_logf("[airdrop] unloading %s", mod);
+        int rc = ad_module_call(SYS_delete_module, (unsigned long)mod, O_NONBLOCK, 0);
+        if (rc == 0 || rc == -ENOENT) return 0;
+        if (rc != -EAGAIN && rc != -EBUSY) return rc;
         usleep(100000);
     }
+    return -EBUSY;
 #else
     (void)mod; (void)sys_path;
+    return -ENOSYS;
 #endif
 }
 
@@ -217,7 +280,8 @@ static void ad_kill_pid(pid_t *ppid)
     kill(p, SIGTERM);
     for (int i = 0; i < 10; ++i) {
         int st = 0;
-        if (waitpid(p, &st, WNOHANG) == p) return;
+        pid_t got = waitpid(p, &st, WNOHANG);
+        if (got == p || (got < 0 && errno == ECHILD)) return;
         usleep(50000);
     }
     kill(p, SIGKILL);
@@ -409,12 +473,18 @@ static int ad_ensure_assets_in_ram(void)
 
 static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
 {
+    if (ad_cancelled()) return -ECANCELED;
     /* Stop normal Wireless Share first so bcmdhd doesn't collide */
-    if (rt && (rt->share.state == ZVP_SHARE_READY || rt->share.desired_enabled)) {
+    if (rt && (rt->share.state != ZVP_SHARE_OFF || rt->share.desired_enabled)) {
         ad_set_status(ZVP_AD_STARTING, 0, "Stopping Wi-Fi Share...");
         (void)zvp_share_set_enabled(&rt->share, false);
         for (int i = 0; i < 40 && rt->share.state != ZVP_SHARE_OFF; ++i) {
+            if (ad_cancelled()) return -ECANCELED;
             usleep(100000);
+        }
+        if (rt->share.state != ZVP_SHARE_OFF) {
+            ad_set_status(ZVP_AD_ERR, 0, "Wi-Fi Share did not stop");
+            return -EBUSY;
         }
     }
 
@@ -428,15 +498,22 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
     ad_set_status(ZVP_AD_STARTING, 0, "Starting Nexmon Wi-Fi...");
 
     /* Clean unload + full Sony BCM4339 PMIC/SDIO power cycle */
-    ad_rmmod_retry("bcmdhd", "/sys/module/bcmdhd");
-    ad_rmmod_retry("mmcioWrapper", "/sys/module/mmcioWrapper");
-    ad_rmmod_retry("mmc_core", "/sys/module/mmc_core");
+    int urc = ad_rmmod_retry("bcmdhd", "/sys/module/bcmdhd");
+    if (urc == 0) urc = ad_rmmod_retry("mmcioWrapper", "/sys/module/mmcioWrapper");
+    if (urc == 0) urc = ad_rmmod_retry("mmc_core", "/sys/module/mmc_core");
+    if (urc != 0) {
+        zvp_logf("[airdrop] refusing Wi-Fi power cycle: unload rc=%d", urc);
+        ad_set_status(ZVP_AD_ERR, 0, "Wi-Fi driver busy; restart camera");
+        return urc;
+    }
+    if (ad_cancelled()) return -ECANCELED;
 
     fn_ad_port_stop_bcm_t  fn_pstop = (fn_ad_port_stop_bcm_t)dlsym(RTLD_DEFAULT, "_Z25setPortToStopWlan_bcm4339v");
     fn_ad_port_start_bcm_t fn_port  = (fn_ad_port_start_bcm_t)dlsym(RTLD_DEFAULT, "_Z26setPortToStartWlan_bcm4339v");
     fn_ad_init_wlan_t      fn_init  = (fn_ad_init_wlan_t)dlsym(RTLD_DEFAULT, "_Z14initializeWlanv");
 
     if (fn_pstop) {
+        zvp_logf("[airdrop] Sony WLAN power off");
         (void)fn_pstop();
     } else {
         (void)ad_gpio_set(9u, 18u, 17u);
@@ -445,6 +522,7 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
 
     int prc = -ENOSYS;
     if (fn_port) {
+        zvp_logf("[airdrop] Sony WLAN power on");
         prc = fn_port();
         zvp_logf("[airdrop] setPortToStartWlan_bcm4339 rc=%d", prc);
         if (prc != 0 && fn_init) {
@@ -459,14 +537,14 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
     usleep(150000);
 
     int l1 = ad_insmod_ko("/usr/kmod/compat.ko", "");
-    int l2 = ad_insmod_ko("/usr/kmod/cfg80211.ko", "ieee80211_regdom=US");
-    int l3 = ad_insmod_ko("/usr/kmod/mmc_core.ko", "");
-    int l4 = ad_insmod_ko("/usr/kmod/mmcioWrapper.ko", "");
+    int l2 = l1 ? l1 : ad_insmod_ko("/usr/kmod/cfg80211.ko", "ieee80211_regdom=US");
+    int l3 = l2 ? l2 : ad_insmod_ko("/usr/kmod/mmc_core.ko", "");
+    int l4 = l3 ? l3 : ad_insmod_ko("/usr/kmod/mmcioWrapper.ko", "");
 
     const char *bcmdhd_opts =
         "firmware_path=" AD_RUN_DIR "/bcm4339_nexmon.bin "
         "nvram_path=" AD_NVRAM_PATH " disable_proptx=1";
-    int rc = ad_insmod_ko("/usr/kmod/bcmdhd.ko", bcmdhd_opts);
+    int rc = l4 ? l4 : ad_insmod_ko("/usr/kmod/bcmdhd.ko", bcmdhd_opts);
     zvp_logf("[airdrop] kmods rc=(%d,%d,%d,%d,%d)", l1, l2, l3, l4, rc);
     if (rc != 0) {
         char emsg[80];
@@ -478,6 +556,7 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
     /* Wait up to 3s for wlan0 to register (poll fast at 30ms!) */
     bool wlan_ok = false;
     for (int i = 0; i < 100; ++i) {
+        if (ad_cancelled()) return -ECANCELED;
         if (access("/sys/class/net/wlan0", F_OK) == 0) {
             wlan_ok = true;
             break;
@@ -517,6 +596,7 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
     /* Wait up to 3s for awdl0 (poll fast at 30ms!) */
     bool awdl_ok = false;
     for (int i = 0; i < 100; ++i) {
+        if (ad_cancelled()) return -ECANCELED;
         if (access("/sys/class/net/awdl0", F_OK) == 0) {
             awdl_ok = true;
             break;
@@ -534,6 +614,13 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
 
 static void ad_pulse_ble_async(void)
 {
+    /* Only reap children owned by AirDrop, never another im.elf subsystem. */
+    pthread_mutex_lock(&s_ad.lock);
+    if (s_ad.cancel_req || (s_ad.ble_pid > 1 &&
+        waitpid(s_ad.ble_pid, NULL, WNOHANG) == 0)) {
+        pthread_mutex_unlock(&s_ad.lock);
+        return;
+    }
     pid_t pid = fork();
     if (pid == 0) {
         int fd = open(AD_RUN_DIR "/ble_ui.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -546,6 +633,8 @@ static void ad_pulse_ble_async(void)
         execv(argv[0], (char *const *)argv);
         _exit(127);
     }
+    s_ad.ble_pid = pid;
+    pthread_mutex_unlock(&s_ad.lock);
 }
 
 static void ad_add_or_update_peer(const char *ipv6, uint16_t port, const char *name)
@@ -610,9 +699,11 @@ static void ad_parse_scan_line(const char *line)
 static void *ad_scan_worker(void *arg)
 {
     zvp_runtime_t *rt = (zvp_runtime_t *)arg;
+    pthread_mutex_lock(&s_stack_lock);
     ad_upm_acquire();
 
-    if (ad_ensure_assets_in_ram() != 0) {
+    if (ad_cancelled() || ad_ensure_assets_in_ram() != 0) {
+        pthread_mutex_unlock(&s_stack_lock);
         pthread_mutex_lock(&s_ad.lock);
         s_ad.starting = false;
         s_ad.scanning = false;
@@ -623,22 +714,22 @@ static void *ad_scan_worker(void *arg)
     zvp_airdrop_refresh_photos(rt);
 
     if (ad_bringup_nexmon_and_owl(rt) != 0) {
+        pthread_mutex_unlock(&s_stack_lock);
         pthread_mutex_lock(&s_ad.lock);
         s_ad.starting = false;
         s_ad.scanning = false;
         pthread_mutex_unlock(&s_ad.lock);
         return NULL;
     }
-
-    if (s_ad.cancel_req || s_ad.stop_scan_req) {
-        pthread_mutex_lock(&s_ad.lock);
-        s_ad.starting = false;
-        s_ad.scanning = false;
-        pthread_mutex_unlock(&s_ad.lock);
-        return NULL;
-    }
+    pthread_mutex_unlock(&s_stack_lock);
 
     pthread_mutex_lock(&s_ad.lock);
+    if (s_ad.cancel_req || s_ad.stop_scan_req) {
+        s_ad.starting = false;
+        s_ad.scanning = false;
+        pthread_mutex_unlock(&s_ad.lock);
+        return NULL;
+    }
     s_ad.starting = false;
     s_ad.scanning = true;
     s_ad.state = ZVP_AD_SCANNING;
@@ -654,7 +745,7 @@ static void *ad_scan_worker(void *arg)
     ad_pulse_ble_async();
 
     int pfd[2];
-    if (pipe(pfd) == 0) {
+    if (pipe2(pfd, O_CLOEXEC) == 0) {
         pid_t pid = fork();
         if (pid == 0) {
             close(pfd[0]);
@@ -687,8 +778,6 @@ static void *ad_scan_worker(void *arg)
             s_ad.scan_pid = -1;
             pthread_mutex_unlock(&s_ad.lock);
             if (sp > 1) ad_kill_pid(&sp);
-            /* Reap async BLE children if finished */
-            while (waitpid(-1, NULL, WNOHANG) > 0) {}
         } else {
             close(pfd[0]);
             close(pfd[1]);
@@ -727,6 +816,13 @@ typedef struct ad_feeder_args {
 
 static void *ad_sd_feeder_worker(void *arg)
 {
+    /* A declined/cancelled upload closes the child's stdin. Do not let a
+     * pipe write terminate the camera's im.elf with SIGPIPE. This mask belongs
+     * only to the short-lived feeder thread and disappears when it exits. */
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGPIPE);
+    (void)pthread_sigmask(SIG_BLOCK, &blocked, NULL);
     ad_feeder_args_t *fa = (ad_feeder_args_t *)arg;
     int fh = -1;
     if (fa->rt && fa->rt->share.ops.open_ro && fa->rt->share.ops.read_ro && fa->rt->share.ops.close_ro &&
@@ -734,7 +830,7 @@ static void *ad_sd_feeder_worker(void *arg)
         uint8_t *buf = (uint8_t *)malloc(131072u);
         if (buf) {
             uint64_t sent = 0u;
-            while (sent < fa->fsize && !s_ad.cancel_req) {
+            while (sent < fa->fsize && !ad_cancelled()) {
                 uint32_t want = (fa->fsize - sent > 131072u) ? 131072u : (uint32_t)(fa->fsize - sent);
                 int r = fa->rt->share.ops.read_ro(fh, buf, want);
                 if (r <= 0) break;
@@ -771,7 +867,7 @@ static int ad_send_one_target(zvp_runtime_t *rt, const zvp_ad_peer_t *peer,
 
     int in_pipe[2] = { -1, -1 };
     int out_pipe[2] = { -1, -1 };
-    if (pipe(in_pipe) != 0 || pipe(out_pipe) != 0) {
+    if (pipe2(in_pipe, O_CLOEXEC) != 0 || pipe2(out_pipe, O_CLOEXEC) != 0) {
         if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
         if (out_pipe[0] >= 0) { close(out_pipe[0]); close(out_pipe[1]); }
         return -EIO;
@@ -1038,7 +1134,7 @@ int zvp_airdrop_start_scan(struct zvp_runtime *rt)
     return 0;
 #else
     pthread_mutex_lock(&s_ad.lock);
-    if (s_ad.starting || s_ad.sending) {
+    if (s_ad.stopping || s_ad.starting || s_ad.sending) {
         pthread_mutex_unlock(&s_ad.lock);
         return -EBUSY;
     }
@@ -1106,7 +1202,7 @@ int zvp_airdrop_send_to_peer(struct zvp_runtime *rt, uint32_t peer_idx)
     return 0;
 #else
     pthread_mutex_lock(&s_ad.lock);
-    if (s_ad.starting || s_ad.sending) {
+    if (s_ad.stopping || s_ad.starting || s_ad.sending) {
         pthread_mutex_unlock(&s_ad.lock);
         return -EBUSY;
     }
@@ -1148,7 +1244,7 @@ int zvp_airdrop_send_to_selected(struct zvp_runtime *rt)
     return 0;
 #else
     pthread_mutex_lock(&s_ad.lock);
-    if (s_ad.starting || s_ad.sending) {
+    if (s_ad.stopping || s_ad.starting || s_ad.sending) {
         pthread_mutex_unlock(&s_ad.lock);
         return -EBUSY;
     }
@@ -1188,19 +1284,68 @@ int zvp_airdrop_send_to_selected(struct zvp_runtime *rt)
 #endif
 }
 
+#if !defined(ZVP_HOST_TEST)
+static void *ad_stop_worker(void *arg)
+{
+    /* Start owns the stack until it has finished touching driver/power state.
+     * Waiting here never blocks the LVGL/UI thread. */
+    for (;;) {
+        pthread_mutex_lock(&s_ad.lock);
+        pid_t sp = s_ad.scan_pid, tp = s_ad.send_pid, bp = s_ad.ble_pid;
+        s_ad.scan_pid = s_ad.send_pid = s_ad.ble_pid = -1;
+        bool busy = s_ad.starting || s_ad.scanning || s_ad.sending;
+        pthread_mutex_unlock(&s_ad.lock);
+        ad_kill_pid(&sp);
+        ad_kill_pid(&tp);
+        ad_kill_pid(&bp);
+        if (!busy) break;
+        usleep(50000);
+    }
+    pthread_mutex_lock(&s_stack_lock);
+    ad_kill_pid(&s_ad.owl_pid);
+    if ((uintptr_t)arg != 0u) {
+        /* Shutdown paths explicitly forbid fork. Leave driver/power teardown
+         * to the system instead of starting module helpers during shutdown. */
+        pthread_mutex_unlock(&s_stack_lock);
+        return NULL;
+    }
+    (void)ad_gpio_set(9u, 17u, 17u);
+    (void)ad_gpio_set(7u, 16u, 17u);
+    int rc = ad_rmmod_retry("bcmdhd", "/sys/module/bcmdhd");
+    if (rc == 0) rc = ad_rmmod_retry("mmcioWrapper", "/sys/module/mmcioWrapper");
+    if (rc == 0) rc = ad_rmmod_retry("mmc_core", "/sys/module/mmc_core");
+    if (rc == 0) {
+        fn_ad_port_stop_bcm_t fn_pstop = (fn_ad_port_stop_bcm_t)dlsym(RTLD_DEFAULT, "_Z25setPortToStopWlan_bcm4339v");
+        if (fn_pstop) (void)fn_pstop();
+        else (void)ad_gpio_set(9u, 18u, 17u);
+    } else {
+        zvp_logf("[airdrop] stop: preserving Wi-Fi power after unload rc=%d", rc);
+    }
+    ad_upm_release((uintptr_t)arg != 0u);
+    pthread_mutex_unlock(&s_stack_lock);
+    pthread_mutex_lock(&s_ad.lock);
+    s_ad.stack_up = false;
+    s_ad.stopping = false;
+    pthread_mutex_unlock(&s_ad.lock);
+    return NULL;
+}
+#endif
+
 void zvp_airdrop_stop(bool allow_fork)
 {
 #if defined(ZVP_HOST_TEST)
     (void)allow_fork;
 #else
     pthread_mutex_lock(&s_ad.lock);
+    if (s_ad.stopping) {
+        pthread_mutex_unlock(&s_ad.lock);
+        return;
+    }
     bool was_up = s_ad.stack_up || s_ad.owl_pid > 1 || s_ad.scan_pid > 1 || s_ad.send_pid > 1 || s_ad.state != ZVP_AD_OFF;
     s_ad.cancel_req = true;
     s_ad.stop_scan_req = true;
     s_ad.stack_up = false;
-    s_ad.starting = false;
-    s_ad.scanning = false;
-    s_ad.sending = false;
+    s_ad.stopping = was_up;
     s_ad.state = ZVP_AD_OFF;
     s_ad.peer_count = 0u;
     s_ad.status_text[0] = '\0';
@@ -1208,21 +1353,12 @@ void zvp_airdrop_stop(bool allow_fork)
 
     if (!was_up) return;
 
-    ad_kill_pid(&s_ad.send_pid);
-    ad_kill_pid(&s_ad.scan_pid);
-    ad_kill_pid(&s_ad.owl_pid);
-
-    /* Power off BT & Wi-Fi cleanly (safe even when allow_fork==false) */
-    (void)ad_gpio_set(9u, 17u, 17u);
-    (void)ad_gpio_set(7u, 16u, 17u);
-    ad_rmmod_retry("bcmdhd", "/sys/module/bcmdhd");
-    ad_rmmod_retry("mmcioWrapper", "/sys/module/mmcioWrapper");
-    ad_rmmod_retry("mmc_core", "/sys/module/mmc_core");
-    fn_ad_port_stop_bcm_t fn_pstop = (fn_ad_port_stop_bcm_t)dlsym(RTLD_DEFAULT, "_Z25setPortToStopWlan_bcm4339v");
-    if (fn_pstop) (void)fn_pstop();
-    else (void)ad_gpio_set(9u, 18u, 17u);
-
-    ad_upm_release(!allow_fork);
+    int rc = ad_spawn_detached(ad_stop_worker, (void *)(uintptr_t)!allow_fork);
+    if (rc != 0) {
+        /* Keep Start blocked; running driver operations on the UI thread is
+         * not a safe fallback when thread creation fails. */
+        zvp_logf("[airdrop] cleanup worker failed rc=%d; restart camera", rc);
+    }
 #endif
 }
 
@@ -1232,7 +1368,7 @@ void zvp_airdrop_get_snapshot(zvp_ad_snapshot_t *out)
     memset(out, 0, sizeof(*out));
     pthread_mutex_lock(&s_ad.lock);
     out->state = s_ad.state;
-    out->busy = s_ad.starting || s_ad.sending;
+    out->busy = s_ad.stopping || s_ad.starting || s_ad.sending;
     out->progress_pct = s_ad.progress_pct;
     snprintf(out->status_text, sizeof(out->status_text), "%s", s_ad.status_text);
     out->peer_count = s_ad.peer_count;

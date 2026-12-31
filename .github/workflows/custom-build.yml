@@ -217,6 +217,11 @@ jobs:
 
       - name: Run host unit tests (ctest)
         run: |
+          cc -D_GNU_SOURCE -Wall -Wextra -Werror \
+            -Iresearch/zr-airdrop-src/include tests/test_airdrop_ev_poll.c \
+            -o /tmp/test-airdrop-ev
+          /tmp/test-airdrop-ev
+          python3 tests/test_airdrop_module_wait.py
           cmake -G Ninja -B build-host -DZVP_BUILD_HOST_TESTS=ON ${{ steps.flags.outputs.common_args }}
           cmake --build build-host -j"$(nproc)"
           ctest --test-dir build-host --output-on-failure
