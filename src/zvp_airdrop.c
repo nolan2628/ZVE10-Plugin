@@ -33,6 +33,9 @@ typedef int (*fn_ad_upm_gen_id_t)(uint32_t owner_id, uint32_t *out_id);
 typedef int (*fn_ad_upm_rel_id_t)(uint32_t id);
 typedef int (*fn_ad_upm_set_dis_apo_t)(uint32_t id);
 typedef int (*fn_ad_upm_clr_dis_apo_t)(uint32_t id);
+typedef int (*fn_ad_init_wlan_t)(void);
+typedef int (*fn_ad_port_start_bcm_t)(void);
+typedef int (*fn_ad_port_stop_bcm_t)(void);
 #endif
 
 #define AD_RUN_DIR       "/tmp/zve10_ad"
@@ -436,27 +439,51 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
     ad_kill_pid(&s_ad.owl_pid);
     ad_set_status(ZVP_AD_STARTING, 0, "Starting Nexmon Wi-Fi...");
 
-    /* Clean unload + WL_REG_ON power cycle */
+    /* Clean unload + full Sony BCM4339 PMIC/SDIO power cycle */
     ad_rmmod_retry("bcmdhd", "/sys/module/bcmdhd");
     ad_rmmod_retry("mmcioWrapper", "/sys/module/mmcioWrapper");
     ad_rmmod_retry("mmc_core", "/sys/module/mmc_core");
 
-    (void)ad_gpio_set(9u, 18u, 17u);
-    usleep(500000);
-    (void)ad_gpio_set(9u, 18u, 9u);
-    usleep(450000);
+    fn_ad_port_stop_bcm_t  fn_pstop = (fn_ad_port_stop_bcm_t)dlsym(RTLD_DEFAULT, "_Z25setPortToStopWlan_bcm4339v");
+    fn_ad_port_start_bcm_t fn_port  = (fn_ad_port_start_bcm_t)dlsym(RTLD_DEFAULT, "_Z26setPortToStartWlan_bcm4339v");
+    fn_ad_init_wlan_t      fn_init  = (fn_ad_init_wlan_t)dlsym(RTLD_DEFAULT, "_Z14initializeWlanv");
 
-    (void)ad_insmod_ko("/usr/kmod/compat.ko", "");
-    (void)ad_insmod_ko("/usr/kmod/cfg80211.ko", "ieee80211_regdom=US");
-    (void)ad_insmod_ko("/usr/kmod/mmc_core.ko", "");
-    (void)ad_insmod_ko("/usr/kmod/mmcioWrapper.ko", "");
+    if (fn_pstop) {
+        (void)fn_pstop();
+    } else {
+        (void)ad_gpio_set(9u, 18u, 17u);
+    }
+    usleep(400000);
+
+    int prc = -ENOSYS;
+    if (fn_port) {
+        prc = fn_port();
+        zvp_logf("[airdrop] setPortToStartWlan_bcm4339 rc=%d", prc);
+        if (prc != 0 && fn_init) {
+            int irc = fn_init();
+            prc = fn_port();
+            zvp_logf("[airdrop] retry after initializeWlan(%d) -> port rc=%d", irc, prc);
+        }
+    }
+    if (prc != 0) {
+        (void)ad_gpio_set(9u, 18u, 9u);
+    }
+    usleep(350000);
+
+    int l1 = ad_insmod_ko("/usr/kmod/compat.ko", "");
+    int l2 = ad_insmod_ko("/usr/kmod/cfg80211.ko", "ieee80211_regdom=US");
+    int l3 = ad_insmod_ko("/usr/kmod/mmc_core.ko", "");
+    int l4 = ad_insmod_ko("/usr/kmod/mmcioWrapper.ko", "");
 
     const char *bcmdhd_opts =
         "firmware_path=" AD_RUN_DIR "/bcm4339_nexmon.bin "
         "nvram_path=" AD_NVRAM_PATH " disable_proptx=1";
     int rc = ad_insmod_ko("/usr/kmod/bcmdhd.ko", bcmdhd_opts);
+    zvp_logf("[airdrop] kmods rc=(%d,%d,%d,%d,%d)", l1, l2, l3, l4, rc);
     if (rc != 0) {
-        ad_set_status(ZVP_AD_ERR, 0, "Nexmon bcmdhd load failed");
+        char emsg[80];
+        snprintf(emsg, sizeof(emsg), "Nexmon bcmdhd failed (rc=%d p=%d m=%d)", rc, prc, l4);
+        ad_set_status(ZVP_AD_ERR, 0, emsg);
         return rc;
     }
 
@@ -1027,13 +1054,15 @@ void zvp_airdrop_stop(bool allow_fork)
     ad_kill_pid(&s_ad.child_pid);
     ad_kill_pid(&s_ad.owl_pid);
 
-    /* Power off BT & Wi-Fi directly via /dev/gpio ioctl (safe even when allow_fork==false) */
+    /* Power off BT & Wi-Fi cleanly (safe even when allow_fork==false) */
     (void)ad_gpio_set(9u, 17u, 17u);
     (void)ad_gpio_set(7u, 16u, 17u);
     ad_rmmod_retry("bcmdhd", "/sys/module/bcmdhd");
     ad_rmmod_retry("mmcioWrapper", "/sys/module/mmcioWrapper");
     ad_rmmod_retry("mmc_core", "/sys/module/mmc_core");
-    (void)ad_gpio_set(9u, 18u, 17u);
+    fn_ad_port_stop_bcm_t fn_pstop = (fn_ad_port_stop_bcm_t)dlsym(RTLD_DEFAULT, "_Z25setPortToStopWlan_bcm4339v");
+    if (fn_pstop) (void)fn_pstop();
+    else (void)ad_gpio_set(9u, 18u, 17u);
 
     ad_upm_release(!allow_fork);
 #endif
