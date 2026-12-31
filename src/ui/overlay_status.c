@@ -20,9 +20,9 @@
 #define ZVP_OV_PAD_R      2
 
 #if ZVP_FEAT_LUT
-/* 左下角当前滤镜名浮窗：紧贴原厂底部拍照参数栏（y=428..479）上沿 */
+/* 左下角当前滤镜名浮窗：落入原厂底部拍照参数栏（y=428..479）左侧垂直居中 */
 #define ZVP_OV_LUT_X      12
-#define ZVP_OV_LUT_Y      398
+#define ZVP_OV_LUT_Y      439
 #define ZVP_OV_LUT_W      200
 #define ZVP_OV_LUT_H      30
 #define ZVP_OV_LUT_TEXT_X 1

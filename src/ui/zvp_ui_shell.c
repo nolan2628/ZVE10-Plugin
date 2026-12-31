@@ -213,6 +213,7 @@ void zvp_ui_build(zvp_ui_t *ui)
     lv_obj_clear_flag(top_sep, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
     init_vis_pages();
+    int tab_x0 = 14;
     int tab_w = (s_vis_page_cnt <= 3) ? 140 : ((s_vis_page_cnt == 4) ? 120 : 100);
     int tab_step = (s_vis_page_cnt <= 3) ? 148 : ((s_vis_page_cnt == 4) ? 124 : 102);
 
@@ -225,7 +226,7 @@ void zvp_ui_build(zvp_ui_t *ui)
     for (int v = 0; v < s_vis_page_cnt; ++v) {
         int i = (int)s_vis_pages[v];
         lv_obj_t *tb = lv_button_create(ui->m1_topbar);
-        lv_obj_set_pos(tb, 14 + v * tab_step, 6);
+        lv_obj_set_pos(tb, tab_x0 + v * tab_step, 6);
         lv_obj_set_size(tb, tab_w, 48);
         lv_obj_set_style_bg_color(tb, ZVP_COLOR_BG_BLACK, 0);
         lv_obj_set_style_bg_opa(tb, LV_OPA_TRANSP, 0);
@@ -263,7 +264,8 @@ void zvp_ui_build(zvp_ui_t *ui)
     lv_obj_set_size(ui->btn_close_pill, 94, 44);
     zvp_ui_style_m1_mini_btn(ui->btn_close_pill, ZVP_UI_TONE_NEUTRAL);
     lv_obj_add_event_cb(ui->btn_close_pill, on_close_pill_clicked, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *cl_lbl = zvp_ui_make_label(ui->btn_close_pill, "C1 ×", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    /* 关闭按钮仅显示纯 ×（呼出键已可自定义，不再固定提示 C1） */
+    lv_obj_t *cl_lbl = zvp_ui_make_label(ui->btn_close_pill, "×", &zvp_font_zh24, ZVP_COLOR_WHITE);
     lv_obj_center(cl_lbl);
 
     /* Bento / 子页主体区 (0, 56, 640, 372) */
@@ -324,7 +326,7 @@ void zvp_ui_build(zvp_ui_t *ui)
 #if ZVP_FEAT_PB_FOCUS
     zvp_ui_overlay_pb_focus_build(ui, ui->scr);
 #endif
-#if ZVP_FEAT_ZOOM_LEVER
+#if ZVP_FEAT_RACK_FOCUS
     zvp_ui_overlay_rack_build(ui, ui->scr);
 #endif
     zvp_ui_overlay_status_build(ui, ui->scr);
@@ -407,9 +409,11 @@ void zvp_ui_refresh(zvp_ui_t *ui)
             rt->rack_msg_until_ms != 0u || rt->rack_running) {
             zvp_ui_overlay_status_refresh(ui, rt);
         }
+#if ZVP_FEAT_RACK_FOCUS
         if (rt->rack_hud_visible) {
             zvp_ui_overlay_rack_refresh(ui, rt);
         }
+#endif
 #else
         if (rt->temp_display_enabled) {
             zvp_ui_overlay_status_refresh(ui, rt);
@@ -592,13 +596,16 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #else
     bool show_awbl = false;
 #endif
-#if ZVP_FEAT_ZOOM_LEVER
+#if ZVP_FEAT_RACK_FOCUS
     bool show_rack = (!show_menu && !show_drawer && !pb_open && !show_pose && rt->rack_hud_visible);
+#else
+    bool show_rack = false;
+#endif
+#if ZVP_FEAT_ZOOM_LEVER
     bool show_zfocus = (!show_menu && !show_drawer && !pb_open &&
                         (rt->zoom_focus_hud_until_ms != 0u ||
                          (!show_rack && (rt->rack_running || rt->rack_msg_until_ms != 0u))));
 #else
-    bool show_rack = false;
     bool show_zfocus = false;
 #endif
     bool show_status = show_temp || show_awbl || show_zfocus;
@@ -665,7 +672,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #if ZVP_FEAT_PB_FOCUS
                 zvp_ui_overlay_pb_focus_sync(ui, show_pb_focus, pb_x, pb_y, pb_w, pb_h);
 #endif
-#if ZVP_FEAT_ZOOM_LEVER
+#if ZVP_FEAT_RACK_FOCUS
                 zvp_ui_overlay_rack_sync(ui, show_rack);
 #endif
                 zvp_ui_overlay_status_sync(ui, show_status, rt);
@@ -684,7 +691,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #if ZVP_FEAT_PB_FOCUS
                 zvp_ui_overlay_pb_focus_sync(ui, show_pb_focus, pb_x, pb_y, pb_w, pb_h);
 #endif
-#if ZVP_FEAT_ZOOM_LEVER
+#if ZVP_FEAT_RACK_FOCUS
                 zvp_ui_overlay_rack_sync(ui, show_rack);
 #endif
                 zvp_ui_overlay_status_sync(ui, show_status, rt);
@@ -793,7 +800,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #if ZVP_FEAT_PB_FOCUS
             zvp_ui_overlay_pb_focus_sync(ui, false, 0, 0, 0, 0);
 #endif
-#if ZVP_FEAT_ZOOM_LEVER
+#if ZVP_FEAT_RACK_FOCUS
             zvp_ui_overlay_rack_sync(ui, false);
 #endif
             zvp_ui_overlay_status_sync(ui, false, rt);
@@ -809,7 +816,7 @@ void zvp_ui_sync_overlay(zvp_ui_t *ui)
 #if ZVP_FEAT_PB_FOCUS
             zvp_ui_overlay_pb_focus_sync(ui, false, 0, 0, 0, 0);
 #endif
-#if ZVP_FEAT_ZOOM_LEVER
+#if ZVP_FEAT_RACK_FOCUS
             zvp_ui_overlay_rack_sync(ui, false);
 #endif
             zvp_ui_overlay_status_sync(ui, false, rt);

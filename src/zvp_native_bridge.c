@@ -1313,7 +1313,7 @@ int zvp_bridge_init_opengate_ops(zvp_opengate_platform_ops_t *out_ops)
  * 安全快门焦距探测与对焦包围原生桥接
  * ========================================================================== */
 
-#if ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FOCUS_BRACKET
+#if ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_ZOOM_LEVER
 #if !defined(ZVP_HOST_TEST)
 static bool safety_calc_focal_x10(uint32_t numer, uint32_t denom, uint32_t *out_fx10)
 {
@@ -1539,7 +1539,7 @@ static int safety_read_lens_focal(uint32_t *out_focal_x10, bool *out_has_electro
     return 0;
 #endif
 }
-#endif /* ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FOCUS_BRACKET */
+#endif /* ZVP_FEAT_SAFETY_SHUTTER || ZVP_FEAT_FOCUS_BRACKET || ZVP_FEAT_ZOOM_LEVER */
 
 #if ZVP_FEAT_SAFETY_SHUTTER
 int zvp_bridge_init_safety_ops(zvp_safety_platform_ops_t *out_ops)
@@ -1870,6 +1870,21 @@ int zvp_bridge_init_fbracket_ops(zvp_fbrk_platform_ops_t *out_ops)
 #if ZVP_FEAT_DOUBLE_EXP
 #if !defined(ZVP_HOST_TEST)
 extern void zvp_ui_dexp_ghost_detach(void);
+extern int  zvp_hw_list_dexp_jpgs(char (*out_paths)[ZVP_DEXP_PATH_MAX], int max_cnt);
+extern int  zvp_hw_jpg_decode_rgb(const uint8_t *jpg, size_t jpg_len,
+                                  int out_max_w, int out_max_h,
+                                  uint8_t **out_rgb, int *out_w, int *out_h);
+extern int  zvp_hw_jpg_encode_rgb(const uint8_t *rgb, int w, int h, int quality,
+                                  const uint8_t *app1, size_t app1_len,
+                                  uint8_t **out_jpg, size_t *out_len);
+extern int  zvp_hw_jpg_blend_uyvy(const uint8_t *jpg1, size_t len1,
+                                  const uint8_t *jpg2, size_t len2,
+                                  int quality,
+                                  const uint8_t *app1, size_t app1_len,
+                                  int (*blend_fn)(uint8_t *dst_uyvy, const uint8_t *src_uyvy,
+                                                  int w, int h, void *ctx),
+                                  void *ctx,
+                                  uint8_t **out_jpg, size_t *out_len);
 
 static bool dexp_plat_is_focus_bracket_running(void)
 {
@@ -1941,6 +1956,10 @@ int zvp_bridge_init_dexp_ops(zvp_dexp_platform_ops_t *out_ops)
     out_ops->free                     = dexp_plat_free;
     out_ops->scan_jpeg_offsets        = zvp_hal_scan_sd_jpeg_offsets;
     out_ops->before_ghost_free        = zvp_ui_dexp_ghost_detach;
+    out_ops->list_jpgs                = zvp_hw_list_dexp_jpgs;
+    out_ops->hw_decode_jpg_rgb        = zvp_hw_jpg_decode_rgb;
+    out_ops->hw_encode_jpg_rgb        = zvp_hw_jpg_encode_rgb;
+    out_ops->hw_blend_jpg_uyvy        = zvp_hw_jpg_blend_uyvy;
     out_ops->log_msg                  = dexp_plat_log;
 #endif
     return 0;

@@ -47,6 +47,9 @@ typedef struct zvp_share_ui_ctx {
     lv_obj_t *btn_ftp_auto;
     lv_obj_t *lbl_ftp_auto_val;
 
+    lv_obj_t *btn_auto_start;
+    lv_obj_t *lbl_auto_start_val;
+
     lv_obj_t *btn_ftp_push;
     lv_obj_t *lbl_ftp_push_val;
 
@@ -382,11 +385,11 @@ static void share_ap_rebuild_list(const zvp_runtime_t *rt)
             } else {
                 zvp_ui_set_label_if_changed(
                     s_sh.ap_lbl_hint,
-                    ZVP_TR("点击右上「扫描」搜寻路由器，或点「导入SD」读取 zvp_wifi.conf",
-                           "Tap Scan to find routers, or Import SD for zvp_wifi.conf",
+                    ZVP_TR("点击右上「扫描」搜寻路由器，或点「导入SD」读取 ZVP/CONFIG/WIFI.CNF",
+                           "Tap Scan to find routers, or Import SD for ZVP/CONFIG/WIFI.CNF",
                            "Chạm Quét để tìm Wi-Fi hoặc Nhập SD",
                            "右上の「スキャン」または「SD読込」を選択",
-                           "แตะสแกนเพื่อหาเราเตอร์ หรือนำเข้า SD", "Ketuk Pindai untuk cari router, atau Muat SD untuk zvp_wifi.conf", "點選右上「掃描」搜尋路由器，或點「匯入SD」讀取 zvp_wifi.conf"));
+                           "แตะสแกนเพื่อหาเราเตอร์ หรือนำเข้า SD", "Ketuk Pindai untuk cari router, atau Muat SD untuk ZVP/CONFIG/WIFI.CNF", "點選右上「掃描」搜尋路由器，或點「匯入SD」讀取 ZVP/CONFIG/WIFI.CNF"));
             }
             zvp_ui_set_hidden_if_changed(s_sh.ap_lbl_hint, false);
         }
@@ -503,11 +506,11 @@ static void on_ap_sd_clicked(lv_event_t *e)
     } else if (s_sh.ap_lbl_hint) {
         zvp_ui_set_label_if_changed(
             s_sh.ap_lbl_hint,
-            ZVP_TR("未在 SD 卡找到 zvp_wifi.conf (ssid=/psk=)",
-                   "No zvp_wifi.conf found on SD card",
-                   "Không thấy zvp_wifi.conf trên SD",
-                   "SDに zvp_wifi.conf がありません",
-                   "ไม่พบ zvp_wifi.conf บน SD", "zvp_wifi.conf tidak ada di SD", "未在 SD 卡找到 zvp_wifi.conf (ssid=/psk=)"));
+            ZVP_TR("未找到 ZVP/CONFIG/WIFI.CNF (ssid=/psk=)",
+                   "No ZVP/CONFIG/WIFI.CNF on SD card",
+                   "Không thấy ZVP/CONFIG/WIFI.CNF trên SD",
+                   "SDに ZVP/CONFIG/WIFI.CNF がありません",
+                   "ไม่พบ ZVP/CONFIG/WIFI.CNF บน SD", "ZVP/CONFIG/WIFI.CNF tidak ada di SD", "未找到 ZVP/CONFIG/WIFI.CNF (ssid=/psk=)"));
         zvp_ui_set_hidden_if_changed(s_sh.ap_lbl_hint, false);
     }
 }
@@ -1216,6 +1219,15 @@ static void on_ftp_auto_clicked(lv_event_t *e)
     zvp_ui_refresh(&rt->ui);
 }
 
+static void on_auto_start_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) return;
+    (void)zvp_share_toggle_auto_start(&rt->share);
+    zvp_ui_refresh(&rt->ui);
+}
+
 static void on_ftp_push_clicked(lv_event_t *e)
 {
     (void)e;
@@ -1325,13 +1337,16 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
                                    ZVP_TR("热点信道", "AP Channel", "Kênh AP", "APチャンネル", "ช่องสัญญาณ AP", "Kanal AP", "熱點通道"),
                                    on_channel_clicked, &s_sh.lbl_channel_val);
 
-    /* 行 2 (y=212, h=70): 网页快传码 / FTP 自动推（对称两列铺满 608px） */
-    s_sh.btn_qr        = make_tile(win, 16, 212, 299, 70,
-                                   ZVP_TR("网页快传码", "QR Connect", "Mã QR Web", "QR接続", "คิวอาร์โค้ด", "Koneksi QR", "網頁快傳碼"),
-                                   on_qr_clicked, &s_sh.lbl_qr_val);
-    s_sh.btn_ftp_auto  = make_tile(win, 325, 212, 299, 70,
-                                   ZVP_TR("FTP 边拍边推", "FTP Auto", "FTP tự động", "FTP自動送信", "FTP ส่งอัตโนมัติ", "FTP Oto", "FTP 邊拍邊推"),
-                                   on_ftp_auto_clicked, &s_sh.lbl_ftp_auto_val);
+    /* 行 2 (y=212, h=70): 网页快传码 / FTP 边拍边推 / 开机自启（与行 1 对称 3 列） */
+    s_sh.btn_qr         = make_tile(win, 16, 212, 196, 70,
+                                    ZVP_TR("网页快传码", "QR Connect", "Mã QR Web", "QR接続", "คิวอาร์โค้ด", "Koneksi QR", "網頁快傳碼"),
+                                    on_qr_clicked, &s_sh.lbl_qr_val);
+    s_sh.btn_ftp_auto   = make_tile(win, 222, 212, 196, 70,
+                                    ZVP_TR("FTP 边拍边推", "FTP Auto", "FTP tự động", "FTP自動送信", "FTP ส่งอัตโนมัติ", "FTP Oto", "FTP 邊拍邊推"),
+                                    on_ftp_auto_clicked, &s_sh.lbl_ftp_auto_val);
+    s_sh.btn_auto_start = make_tile(win, 428, 212, 196, 70,
+                                    ZVP_TR("开机自启", "Auto Start", "Tự khởi động", "起動時自動ON", "เปิดอัตโนมัติ", "Mulai Oto", "開機自啟"),
+                                    on_auto_start_clicked, &s_sh.lbl_auto_start_val);
 
     /* 行 3 (y=290, h=68): 左 FTP 立即推图 + 右 AirDrop 直传 Apple */
     s_sh.btn_ftp_push = lv_button_create(win);
@@ -1472,6 +1487,13 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     if (s_sh.ad_modal) {
         share_ad_refresh();
     }
+
+    bool auto_start = (sh->cfg.auto_start != 0u);
+    zvp_ui_set_m1_card_active(s_sh.btn_auto_start, auto_start);
+    zvp_ui_set_label_if_changed(
+        s_sh.lbl_auto_start_val,
+        auto_start ? ZVP_TR("已开启", "ON", "Bật", "有効", "เปิด", "ON", "已開啟")
+                   : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"));
 
     zvp_ui_set_label_if_changed(s_sh.lbl_ftp_push_val, sh->ftp_status_text);
     if (s_sh.lbl_airdrop_val) {
@@ -1619,14 +1641,15 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_toggle);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
         else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
-        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
         else if (act_mask & ZVP_ACT_NAV_ENTER) share_open_ap_modal(ui, rt);
         return true;
     }
     if (cur == s_sh.btn_channel) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_toggle);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_router);
-        else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
+        else if (act_mask & (ZVP_ACT_NAV_DOWN)) zvp_ui_set_focus_obj(ui, s_sh.btn_auto_start);
+        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_channel_clicked(NULL);
         return true;
     }
@@ -1634,26 +1657,35 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
         else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
         else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
-        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_wifi_mode);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
         else if (act_mask & ZVP_ACT_NAV_ENTER) share_open_qr_modal(ui, rt);
         return true;
     }
     if (cur == s_sh.btn_ftp_auto) {
-        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_router);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
-        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_airdrop);
-        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
+        else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_auto_start);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_auto_clicked(NULL);
         return true;
     }
+    if (cur == s_sh.btn_auto_start) {
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
+        else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_airdrop);
+        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
+        else if (act_mask & ZVP_ACT_NAV_ENTER) on_auto_start_clicked(NULL);
+        return true;
+    }
     if (cur == s_sh.btn_ftp_push) {
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_auto_start);
         else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_airdrop);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_push_clicked(NULL);
         return true;
     }
     if (cur == s_sh.btn_airdrop) {
-        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_auto_start);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
         else if (act_mask & ZVP_ACT_NAV_ENTER) share_open_ad_modal(ui, rt);
         return true;

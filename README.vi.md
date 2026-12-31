@@ -23,19 +23,6 @@ Không phá hủy hệ thống gốc · Menu nổi bán trong suốt tối giả
 </div>
 
 ---
-## 🆘 Hỗ trợ dự án này
-
-> [!CAUTION]
-> **Xin lỗi vì đã chiếm dụng không gian chung của cộng đồng.**
->
-> Do chi phí **tiêu hao Token** quá lớn từ việc reverse engineering firmware và gỡ lỗi hỗ trợ bởi AI vào đêm khuya gần đây, chi phí tự bỏ túi đã không thể gánh nổi, và **tiến độ phát triển cùng bảo trì sẽ chậm lại**.
->
-> Nếu dự án này đã giúp ích cho bạn, xin hãy <a href="#tài-trợ"><img src="https://img.shields.io/badge/Tài%20trợ-Hỗ%20trợ%20Token-ff69b4?style=flat-square&logo=githubsponsors&logoColor=white" height="20" alt="Tài trợ"></a> hoặc trực tiếp tài trợ **AI Subscription (ChatGPT / Gemini)** để giúp dự án tiếp tục đi tiếp.
->
-> Mọi sự ủng hộ đều được dùng cho **tính năng mới · sửa lỗi Issue · bảo trì tính năng**. Cảm ơn bạn!
-
----
-
 
 ## ✨ Tính năng
 
@@ -47,12 +34,14 @@ Không phá hủy hệ thống gốc · Menu nổi bán trong suốt tối giả
 | **Lớp phủ** | **Ngăn kéo Bộ lọc vuốt cạnh trái** | ✅ | Tích hợp sẵn 2 gói: V3 (70 mẫu, gồm VLog 11 & NC+/VLV+/AST+) và V1Fuji (11 mẫu Fuji), 9 thanh tinh chỉnh trực tiếp, nhập nóng `.zplook` từ thẻ SD và [ZVP-Share Hub](https://nolan2628.github.io/ZVP-Share/) |
 | **Hiển thị** | **Hướng dẫn dáng chụp chân dung** | ✅ | Lớp phủ nét vẽ sạch không thanh nổi trên màn hình ngắm (căn giữa 16:9 tránh thanh dưới, xuyên suốt nút chụp & chạm lấy nét); trang cài đặt C1 chọn gói `.zppose`, lưới `2×3`, 5 góc chụp, lật gương & nút Bắt đầu; tự xoay theo trọng lực, đổi dáng tạm bằng cần W/T (thông báo đỉnh 1.2s), tự mờ 15% khi chỉnh thông số (rõ lại ngay khi nhấn nửa nút S1) cùng [ZVP-Share Poses](https://nolan2628.github.io/ZVP-Share/) |
 | **Hiển thị** | **Cân chỉnh LCD / Khung tỷ lệ** | ✅ | Bàn cân chỉnh màu LCD trong suốt (không ảnh hưởng ảnh/video gốc); 12 khung tỷ lệ & lưới quy tắc 1/3 |
-| **Hiển thị** | **LUT Xem / False Color / Bảng màu / Khung AF** | ✅ | Khôi phục LUT Xem Log/HLG, hỗ trợ phơi sáng False Color (tùy chỉnh ngưỡng qua `FALSECOLOR.TXT`), nhấn giữ `Fn` mở bảng màu 2D ghi thẳng vào ảnh, hiển thị khung AF khi xem lại ảnh đơn |
+| **Hiển thị** | **LUT Xem / False Color / Bảng màu / Khung AF** | ✅ | Khôi phục LUT Xem Log/HLG, hỗ trợ phơi sáng False Color (tùy chỉnh ngưỡng qua `ZVP/CONFIG/FC.TXT`), nhấn giữ `Fn` mở bảng màu 2D ghi thẳng vào ảnh, hiển thị khung AF khi xem lại ảnh đơn |
 | **Ảnh** | **Lấy mẫu 4.9K & OpenGate 3:2** | ✅ | 4.9K oversampling (1080p `8/10-bit 4:2:2`, 4K 150M) & **3:2 OpenGate** (giải nén LCD, tỷ lệ hai lớp, cầu chì `10s`), chỉ RAM (`10-bit` chứa 8-bit) |
 | **Ảnh** | **Ghi RAW ngoài (HD / 3:2 · USB)** | ✅ | HD & 3:2 `cRAW` / `RAW` 12-bit không nén (`30fps` không rớt khung), chỉ USB PC Remote (khóa SD); `ZVP-Tool.exe` đồng bộ hai chiều & xuất CinemaDNG + `.WAV` (`SSD`/`4.9K 30` WIP) |
 | **Ảnh** | **Tốc độ an toàn** | ✅ | Tự duy trì ngưỡng tốc độ màn trập tối thiểu khi chụp ảnh theo tiêu cự tương đương thực tế (tách biệt với chế độ quay) |
+| **Ảnh** | **Làm đẹp chân dung** | ✅ | Công tắc độc lập cho làm mịn da FC trước khi chụp & chỉnh sửa tự động sau chụp; thanh trượt tinh chỉnh & xuất JPEG phần cứng vào `ZVP/BEAUTY/` (giữ nguyên ảnh gốc) |
 | **Ảnh** | **Tự khóa khi quay (AWB/AE)** | ✅ | Công tắc 4 mức (`Tắt / AWB / AE / AWB+AE`), tự khóa AWB & AE khi quay và tự nhả khi dừng, nhãn `AWB-L` góc trên phải & gán cần zoom khóa AWB thủ công (giao diện gốc, không ghi NVRAM) |
-| **Công cụ** | **Chụp chồng nét / Dải màu / Phơi sáng kép** | ✅ | Chụp chồng nét tự động đa bước, chụp dải màu 2/3 tấm trên RAM, phơi sáng kép ngay trên máy (xem trước bóng mờ & giữ EXIF) |
+| **Công cụ** | **Chụp chồng nét / Dải màu / Phơi sáng kép** | ✅ | Chụp chồng nét tự động đa bước, chụp dải màu 2/3 tấm trên RAM, phơi sáng kép ngay trên máy (xem trước bóng mờ, giữ EXIF & xem lại thành phẩm) |
+| **Công cụ** | **Ảnh động (Live Photo)** | ✅ | Tự dừng ở `1.5s / 2.0s / 3.0s / 5.0s` và chuyển sang HD gốc để đóng gói Motion Photo vào `ZVP/LIVE/`; giữ video gốc để xem lại trên máy kèm xem trước ảnh bìa tĩnh |
 | **Công cụ** | **Âm màn trập & Chia sẻ tệp không dây** | ✅ | Trái: âm dựng sẵn + nhập `.WAV` từ SD & widget góc trên trái; Phải: Chia sẻ tệp không dây (album HTTP lọc `Tất cả/JPG/ARW/MP4`, ảnh bìa MP4 từ `THMBNL` gốc, **duyệt thư mục gốc thẻ SD**, tách riêng lựa chọn, **đọc trước bất đồng bộ bộ đệm kép** cho HTTP/FTP, kèm FTP đẩy tự động & 5GHz AP/STA) |
 | **Điều khiển** | **Vòng chế độ ảo / Cần zoom / Bỏ qua S&Q / Cảm ứng** | ✅ | 25 chức năng cho cần zoom W/T (gồm khóa AWB thủ công), Vòng chế độ ảo (P/A/S/M & PP), **bỏ qua chế độ S&Q (chuyển nhanh Chụp↔Quay không ngắt Timecode)**, bật/tắt vuốt cạnh & cảm ứng đầy đủ MENU/Fn/Xem lại gốc |
 | **Hệ thống** | **Tự xoay 180° / Wi-Fi 5GHz / Nhiệt độ / Khôi phục** | ✅ | Tự xoay màn hình lật 180°, mở khóa Wi-Fi 5GHz (CN) **theo nhu cầu** (chỉ kích hoạt khi bật/dùng Wi-Fi, không ghi NVRAM khi rảnh), thanh nhiệt độ toàn chiều rộng & nhấn đúp khôi phục gốc an toàn |

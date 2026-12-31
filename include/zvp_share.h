@@ -34,7 +34,10 @@ typedef enum {
     ZVP_MEDIA_OTHER = 0,
     ZVP_MEDIA_JPG = 1,
     ZVP_MEDIA_ARW = 2,
-    ZVP_MEDIA_MP4 = 3
+    ZVP_MEDIA_MP4 = 3,
+    ZVP_MEDIA_DOUBLE = 4,
+    ZVP_MEDIA_LIVE = 5,
+    ZVP_MEDIA_BEAUTY = 6
 } zvp_share_media_kind_t;
 
 typedef struct zvp_share_config {
@@ -43,7 +46,7 @@ typedef struct zvp_share_config {
     uint8_t  ftp_enabled;
     uint8_t  ftp_auto_push;
     uint8_t  ftp_include_raw;
-    uint8_t  reserved;
+    uint8_t  auto_start;      /* 开机自动开启文件共享 (0=关, 1=开) */
     uint16_t http_port;       /* 默认 8080 */
     char     http_pin[8];     /* 固定访问 PIN（6 位数字）；空则每次开启随机生成 */
     char     ap_ssid[33];
@@ -155,6 +158,9 @@ struct zvp_share_ctx {
     uint32_t media_jpg_count;
     uint32_t media_arw_count;
     uint32_t media_mp4_count;
+    uint32_t media_double_count;
+    uint32_t media_live_count;
+    uint32_t media_beauty_count;
     uint64_t last_scan_ms;
     zvp_share_media_item_t *media_items;
 
@@ -191,6 +197,10 @@ uint32_t zvp_share_channel_to_freq(uint8_t ch);
 uint8_t  zvp_share_cycle_channel(uint8_t cur_ch, int delta);
 
 zvp_share_media_kind_t zvp_share_classify_media(const char *filename);
+zvp_share_media_kind_t zvp_share_classify_media_path(const char *path);
+const char *zvp_share_media_kind_str(zvp_share_media_kind_t kind);
+bool zvp_share_media_kind_is_jpeg(zvp_share_media_kind_t kind);
+size_t zvp_share_find_jpeg_end(const uint8_t *buf, size_t len);
 bool zvp_share_decode_fat_datetime(uint16_t fat_date, uint16_t fat_time,
                                    zvp_share_media_item_t *out);
 int  zvp_share_media_vec_push(zvp_share_media_vec_t *vec,
@@ -249,6 +259,7 @@ int    zvp_share_build_ftp_url(const zvp_share_config_t *cfg, const char *filena
                                char *out_url, size_t cap);
 size_t zvp_share_build_ftp_status_json(const zvp_share_ctx_t *ctx, char *out_buf, size_t cap);
 int    zvp_share_toggle_ftp_auto(zvp_share_ctx_t *ctx);
+int    zvp_share_toggle_auto_start(zvp_share_ctx_t *ctx);
 int    zvp_share_trigger_ftp_push(zvp_share_ctx_t *ctx);
 
 /* 传输优化辅助：ETag 指纹与综合状态 JSON */
