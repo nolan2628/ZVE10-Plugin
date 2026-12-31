@@ -67,6 +67,7 @@ typedef struct zvp_share_ui_ctx {
     lv_obj_t *ad_rows[ZVP_AD_MAX_PEERS];
     uint32_t  ad_row_cnt;
     zvp_ad_peer_t ad_cached_peers[ZVP_AD_MAX_PEERS];
+    lv_timer_t *ad_timer;
 
     /* 二维码弹窗（按需创建、关闭即销毁） */
     lv_obj_t *qr_modal;
@@ -705,6 +706,10 @@ static void share_open_qr_modal(zvp_ui_t *ui, const zvp_runtime_t *rt)
  * ========================================================================== */
 static void share_close_ad_modal(zvp_ui_t *ui)
 {
+    if (s_sh.ad_timer) {
+        lv_timer_delete(s_sh.ad_timer);
+        s_sh.ad_timer = NULL;
+    }
     zvp_airdrop_stop(true);
     if (s_sh.ad_modal) {
         lv_obj_delete(s_sh.ad_modal);
@@ -893,6 +898,14 @@ static void share_ad_refresh(void)
     }
 }
 
+static void on_ad_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (s_sh.ad_modal) {
+        share_ad_refresh();
+    }
+}
+
 static void share_open_ad_modal(zvp_ui_t *ui, zvp_runtime_t *rt)
 {
     if (!ui || !rt || !s_sh.sub_win) return;
@@ -991,6 +1004,7 @@ static void share_open_ad_modal(zvp_ui_t *ui, zvp_runtime_t *rt)
     lv_obj_set_style_text_align(s_sh.ad_lbl_hint, LV_TEXT_ALIGN_CENTER, 0);
 
     zvp_ui_set_focus_obj(ui, s_sh.ad_btn_scan);
+    s_sh.ad_timer = lv_timer_create(on_ad_timer_cb, 300u, NULL);
     (void)zvp_airdrop_start_scan(rt);
     share_ad_refresh();
 }

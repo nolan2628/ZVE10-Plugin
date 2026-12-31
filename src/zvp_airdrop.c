@@ -233,13 +233,12 @@ static void ad_kill_pid(pid_t *ppid)
 static char ad_find_sd_drive_char(void)
 {
     uint32_t drv = zvp_hal_get_mount_drives();
-    for (int pass = 0; pass < 2; ++pass) {
-        for (uint32_t d = 0u; d < 26u; ++d) {
-            if ((drv & (1u << d)) == 0u) continue;
-            if ((pass == 0 && d == 1u) || (pass == 1 && d != 1u)) continue;
-            return (char)('A' + d);
-        }
+    /* ZV-E10 real SD card slot is B: (bit 1, 0x02); A: (bit 0) is internal virtual drive */
+    if (drv & 0x02u) return 'B';
+    for (uint32_t d = 2u; d < 26u; ++d) {
+        if (drv & (1u << d)) return (char)('A' + d);
     }
+    if (drv & 0x01u) return 'A';
     return 0;
 }
 
@@ -394,6 +393,10 @@ static int ad_ensure_assets_in_ram(void)
         if (access(dst, k_ad_exec[i] ? X_OK : R_OK) == 0) continue;
         snprintf(src, sizeof(src), "%c:/ZVP/AIRDROP/%s", drv, k_ad_files[i]);
         int rc = ad_copy_sd_to_posix(src, dst, k_ad_exec[i] != 0u);
+        if (rc != 0 && drv != 'A') {
+            snprintf(src, sizeof(src), "A:/ZVP/AIRDROP/%s", k_ad_files[i]);
+            rc = ad_copy_sd_to_posix(src, dst, k_ad_exec[i] != 0u);
+        }
         if (rc != 0) {
             zvp_logf("[airdrop] missing %s (rc=%d)", src, rc);
             char emsg[80];
