@@ -8,6 +8,8 @@
 #define ZVP_AD_MAX_PEERS      8u
 #define ZVP_AD_MAX_PHOTOS     512u
 #define ZVP_AD_STATUS_LEN     96u
+#define ZVP_AD_THUMB_W        120
+#define ZVP_AD_THUMB_H        80
 
 typedef enum {
     ZVP_AD_OFF = 0,
@@ -68,6 +70,10 @@ void zvp_airdrop_stop(bool allow_fork);
 
 /* Thread-safe snapshot for LVGL UI rendering */
 void zvp_airdrop_get_snapshot(zvp_ad_snapshot_t *out);
+
+/* Decode embedded EXIF JPEG thumbnail from SD card JPEG into ARGB8888 buffer (dst_w x dst_h) */
+int  zvp_airdrop_load_thumb(struct zvp_runtime *rt, const char *sd_path,
+                            uint32_t *out_argb, int dst_w, int dst_h);
 
 bool zvp_airdrop_is_active(void);
 

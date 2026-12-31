@@ -2,6 +2,7 @@
 #include "zvp_airdrop.h"
 #include "zvp_runtime.h"
 #include "hal/zvp_hal.h"
+#include "tjpgd.h"
 
 #if ZVP_FEAT_FILE_SHARE
 
@@ -543,7 +544,7 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
         if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
         if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
         const char *const argv[] = {
-            AD_RUN_DIR "/owl.elf", "-i", "wlan0", "-c", "149", "-N", NULL
+            AD_RUN_DIR "/owl.elf", "-i", "wlan0", "-c", "149", "-N", "-f", NULL
         };
         execv(argv[0], (char *const *)argv);
         _exit(127);
@@ -744,11 +745,11 @@ static void *ad_sd_feeder_worker(void *arg)
     int fh = -1;
     if (fa->rt && fa->rt->share.ops.open_ro && fa->rt->share.ops.read_ro && fa->rt->share.ops.close_ro &&
         fa->rt->share.ops.open_ro(fa->sd_path, &fh) == 0 && fh >= 0) {
-        uint8_t *buf = (uint8_t *)malloc(32768u);
+        uint8_t *buf = (uint8_t *)malloc(131072u);
         if (buf) {
             uint64_t sent = 0u;
             while (sent < fa->fsize && !s_ad.cancel_req) {
-                uint32_t want = (fa->fsize - sent > 32768u) ? 32768u : (uint32_t)(fa->fsize - sent);
+                uint32_t want = (fa->fsize - sent > 131072u) ? 131072u : (uint32_t)(fa->fsize - sent);
                 int r = fa->rt->share.ops.read_ro(fh, buf, want);
                 if (r <= 0) break;
                 int off = 0;
@@ -860,7 +861,16 @@ static void *ad_send_worker(void *arg)
                 ad_set_status(ZVP_AD_SENDING, 0, msg);
             } else if (strncmp(line, "AD_PROGRESS:", 12) == 0) {
                 int pct = atoi(line + 12);
-                snprintf(msg, sizeof(msg), "Uploading %s (%d%%)...", sa->photo.name, pct);
+                const char *colon = strchr(line + 12, ':');
+                unsigned long kbps = colon ? strtoul(colon + 1, NULL, 10) : 0UL;
+                if (kbps >= 1024UL) {
+                    snprintf(msg, sizeof(msg), "Sending %d%% (%lu.%lu MB/s)...",
+                             pct, kbps / 1024UL, ((kbps % 1024UL) * 10UL) / 1024UL);
+                } else if (kbps > 0UL) {
+                    snprintf(msg, sizeof(msg), "Sending %d%% (%lu KB/s)...", pct, kbps);
+                } else {
+                    snprintf(msg, sizeof(msg), "Sending %s (%d%%)...", sa->photo.name, pct);
+                }
                 ad_set_status(ZVP_AD_SENDING, pct, msg);
             } else if (strncmp(line, "AD_STATE:OK", 11) == 0) {
                 ok = true;
@@ -1109,6 +1119,160 @@ void zvp_airdrop_get_snapshot(zvp_ad_snapshot_t *out)
         out->cur_photo = s_ad.photos[s_ad.photo_index];
     }
     pthread_mutex_unlock(&s_ad.lock);
+}
+
+typedef struct ad_jd_ctx {
+    const uint8_t *jpg;
+    size_t         len;
+    size_t         pos;
+    uint8_t       *rgb;
+    int            w;
+    int            h;
+} ad_jd_ctx_t;
+
+static size_t ad_jd_in(JDEC *jd, uint8_t *buff, size_t ndata)
+{
+    ad_jd_ctx_t *c = (ad_jd_ctx_t *)jd->device;
+    if (!c) return 0u;
+    size_t rem = c->len - c->pos;
+    if (ndata > rem) ndata = rem;
+    if (buff && ndata > 0u) memcpy(buff, c->jpg + c->pos, ndata);
+    c->pos += ndata;
+    return ndata;
+}
+
+static int ad_jd_out(JDEC *jd, void *bitmap, JRECT *rect)
+{
+    ad_jd_ctx_t *c = (ad_jd_ctx_t *)jd->device;
+    if (!c || !c->rgb || !bitmap || !rect) return 0;
+    const uint8_t *src = (const uint8_t *)bitmap;
+    int rw = (int)rect->right - (int)rect->left + 1;
+    int rh = (int)rect->bottom - (int)rect->top + 1;
+    for (int y = 0; y < rh; ++y) {
+        int dy = (int)rect->top + y;
+        if (dy < 0 || dy >= c->h) continue;
+        for (int x = 0; x < rw; ++x) {
+            int dx = (int)rect->left + x;
+            if (dx < 0 || dx >= c->w) continue;
+            const uint8_t *sp = src + ((size_t)y * (size_t)rw + (size_t)x) * 3u;
+            uint8_t *dp = c->rgb + ((size_t)dy * (size_t)c->w + (size_t)dx) * 3u;
+            dp[0] = sp[2]; /* R */
+            dp[1] = sp[1]; /* G */
+            dp[2] = sp[0]; /* B */
+        }
+    }
+    return 1;
+}
+
+int zvp_airdrop_load_thumb(struct zvp_runtime *rt, const char *sd_path,
+                           uint32_t *out_argb, int dst_w, int dst_h)
+{
+    if (!rt || !sd_path || !sd_path[0] || !out_argb || dst_w <= 0 || dst_h <= 0)
+        return -EINVAL;
+    if (!rt->share.ops.open_ro || !rt->share.ops.read_ro || !rt->share.ops.close_ro)
+        return -ENOSYS;
+
+    uint8_t *hdr = (uint8_t *)malloc(65536u);
+    if (!hdr) return -ENOMEM;
+
+    int fh = -1;
+    size_t got = 0u;
+    if (rt->share.ops.open_ro(sd_path, &fh) == 0 && fh >= 0) {
+        while (got < 65536u) {
+            int r = rt->share.ops.read_ro(fh, hdr + got, (uint32_t)(65536u - got));
+            if (r <= 0) break;
+            got += (size_t)r;
+        }
+        (void)rt->share.ops.close_ro(fh);
+    }
+    if (got < 64u) {
+        free(hdr);
+        return -ENOENT;
+    }
+
+    uint32_t off = 0u, len = 0u;
+    if (!zvp_share_extract_thumb_range(hdr, got, ZVP_MEDIA_JPG, &off, &len) ||
+        len < 256u || (size_t)off + (size_t)len > got) {
+        free(hdr);
+        return -ENOENT;
+    }
+
+    void *work = malloc(4096u);
+    if (!work) {
+        free(hdr);
+        return -ENOMEM;
+    }
+
+    ad_jd_ctx_t jc;
+    memset(&jc, 0, sizeof(jc));
+    jc.jpg = hdr + off;
+    jc.len = len;
+
+    JDEC jd;
+    if (jd_prepare(&jd, ad_jd_in, work, 4096u, &jc) != JDR_OK ||
+        jd.width == 0u || jd.height == 0u || jd.width > 1024u || jd.height > 1024u) {
+        free(work);
+        free(hdr);
+        return -EINVAL;
+    }
+
+    uint8_t scale = 0u;
+    while (scale < 3u && ((int)jd.width >> (scale + 1u)) >= dst_w &&
+           ((int)jd.height >> (scale + 1u)) >= dst_h) {
+        scale++;
+    }
+    int sw = (int)jd.width >> scale;
+    int sh = (int)jd.height >> scale;
+    if (sw <= 0 || sh <= 0) {
+        free(work);
+        free(hdr);
+        return -EINVAL;
+    }
+
+    jc.rgb = (uint8_t *)malloc((size_t)sw * (size_t)sh * 3u);
+    jc.w = sw;
+    jc.h = sh;
+    if (!jc.rgb) {
+        free(work);
+        free(hdr);
+        return -ENOMEM;
+    }
+
+    JRESULT jr = jd_decomp(&jd, ad_jd_out, scale);
+    free(work);
+    free(hdr);
+    if (jr != JDR_OK) {
+        free(jc.rgb);
+        return -EINVAL;
+    }
+
+    /* Aspect-preserving center-fit into dst_w x dst_h ARGB8888 (dark card bg 0xFF181C24) */
+    for (int i = 0; i < dst_w * dst_h; ++i) out_argb[i] = 0xFF181C24u;
+    int fit_w = dst_w;
+    int fit_h = (sh * dst_w) / sw;
+    if (fit_h > dst_h) {
+        fit_h = dst_h;
+        fit_w = (sw * dst_h) / sh;
+    }
+    if (fit_w < 1) fit_w = 1;
+    if (fit_h < 1) fit_h = 1;
+    int ox = (dst_w - fit_w) / 2;
+    int oy = (dst_h - fit_h) / 2;
+
+    for (int y = 0; y < fit_h; ++y) {
+        int sy = (y * sh) / fit_h;
+        if (sy >= sh) sy = sh - 1;
+        for (int x = 0; x < fit_w; ++x) {
+            int sx = (x * sw) / fit_w;
+            if (sx >= sw) sx = sw - 1;
+            const uint8_t *sp = jc.rgb + ((size_t)sy * (size_t)sw + (size_t)sx) * 3u;
+            out_argb[(oy + y) * dst_w + (ox + x)] =
+                0xFF000000u | ((uint32_t)sp[0] << 16) | ((uint32_t)sp[1] << 8) | (uint32_t)sp[2];
+        }
+    }
+
+    free(jc.rgb);
+    return 0;
 }
 
 bool zvp_airdrop_is_active(void)
