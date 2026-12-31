@@ -501,18 +501,36 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
         return -ETIMEDOUT;
     }
 
-    /* Unlock US 5GHz channels (ch 149) */
+    /* Unlock US 5GHz channels (ch 149) AND enable Nexmon Radiotap Monitor Mode (monitor 2)! */
     if (access("/usr/bin/wl", X_OK) == 0) {
-        const char *const a_up[] = { "/usr/bin/wl", "-i", "wlan0", "up", NULL };
-        const char *const a_cc[] = { "/usr/bin/wl", "-i", "wlan0", "country", "US", NULL };
-        (void)ad_run_cmd_wait(a_up, 1500);
+        const char *const a_cc[]  = { "/usr/bin/wl", "-i", "wlan0", "country", "US", NULL };
+        const char *const a_mpc[] = { "/usr/bin/wl", "-i", "wlan0", "mpc", "0", NULL };
+        const char *const a_pm[]  = { "/usr/bin/wl", "-i", "wlan0", "PM", "0", NULL };
+        const char *const a_up[]  = { "/usr/bin/wl", "-i", "wlan0", "up", NULL };
+        const char *const a_am[]  = { "/usr/bin/wl", "-i", "wlan0", "allmulti", "1", NULL };
+        const char *const a_mon[] = { "/usr/bin/wl", "-i", "wlan0", "monitor", "2", NULL };
+        const char *const a_ch[]  = { "/usr/bin/wl", "-i", "wlan0", "chanspec", "149/20", NULL };
         (void)ad_run_cmd_wait(a_cc, 1500);
+        (void)ad_run_cmd_wait(a_mpc, 1500);
+        (void)ad_run_cmd_wait(a_pm, 1500);
+        (void)ad_run_cmd_wait(a_up, 1500);
+        (void)ad_run_cmd_wait(a_am, 1500);
+        int rc_mon = ad_run_cmd_wait(a_mon, 1500);
+        int rc_ch  = ad_run_cmd_wait(a_ch, 1500);
+        zvp_logf("[airdrop] wl monitor=2(%d) chanspec=149/20(%d)", rc_mon, rc_ch);
     }
 
-    /* Launch owl.elf in automatic channel hopping mode on ch 149 */
+    /* Bring wlan0 link UP so AF_PACKET can RX/TX immediately */
+    if (access("/sbin/ifconfig", X_OK) == 0) {
+        const char *const a_if[] = { "/sbin/ifconfig", "wlan0", "up", NULL };
+        (void)ad_run_cmd_wait(a_if, 1500);
+    }
+
+    /* Launch owl.elf in automatic channel hopping mode on ch 149 (without -N so OWL also enforces monitor 2) */
     ad_set_status(ZVP_AD_STARTING, 0, "Starting AWDL daemon...");
     (void)unlink(AD_RUN_DIR "/owl_peers");
     (void)unlink(AD_RUN_DIR "/owl_stat");
+    (void)unlink(AD_RUN_DIR "/owl_live.log");
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -550,12 +568,20 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
     return 0;
 }
 
-static void ad_pulse_ble(void)
+static void ad_pulse_ble_async(void)
 {
-    const char *const argv[] = {
-        AD_RUN_DIR "/zve10_ad_probe.elf", "ble", "9", "17", "7", "16", "1", NULL
-    };
-    (void)ad_run_cmd_wait(argv, 6000);
+    pid_t pid = fork();
+    if (pid == 0) {
+        int fd = open(AD_RUN_DIR "/ble_ui.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        int dn = open("/dev/null", O_RDONLY);
+        if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
+        if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+        const char *const argv[] = {
+            AD_RUN_DIR "/zve10_ad_probe.elf", "ble", "9", "17", "7", "16", "1", NULL
+        };
+        execv(argv[0], (char *const *)argv);
+        _exit(127);
+    }
 }
 
 static void ad_add_or_update_peer(const char *ipv6, uint16_t port, const char *name)
@@ -640,16 +666,7 @@ static void *ad_scan_worker(void *arg)
     s_ad.peer_count = 0u;
     pthread_mutex_unlock(&s_ad.lock);
 
-    ad_set_status(ZVP_AD_SCANNING, 0, "Waking Apple devices (BLE)...");
-    ad_pulse_ble();
-    if (s_ad.cancel_req) {
-        pthread_mutex_lock(&s_ad.lock);
-        s_ad.busy = false;
-        pthread_mutex_unlock(&s_ad.lock);
-        return NULL;
-    }
-
-    ad_set_status(ZVP_AD_SCANNING, 0, "Scanning Apple AirDrop (12s)...");
+    ad_set_status(ZVP_AD_SCANNING, 0, "Waking & scanning Apple devices (15s)...");
     int pfd[2];
     if (pipe(pfd) == 0) {
         pid_t pid = fork();
@@ -659,13 +676,15 @@ static void *ad_scan_worker(void *arg)
             dup2(pfd[1], 2);
             close(pfd[1]);
             const char *const argv[] = {
-                AD_RUN_DIR "/zve10_airdrop.elf", "scan", "12", NULL
+                AD_RUN_DIR "/zve10_airdrop.elf", "scan", "15", NULL
             };
             execv(argv[0], (char *const *)argv);
             _exit(127);
         } else if (pid > 0) {
             close(pfd[1]);
             s_ad.child_pid = pid;
+            /* Fire BLE Continuity 0x05 wake-up beacon while mDNS listener is ALREADY active! */
+            ad_pulse_ble_async();
             FILE *fp = fdopen(pfd[0], "r");
             if (fp) {
                 char line[256];
@@ -681,6 +700,8 @@ static void *ad_scan_worker(void *arg)
                 (void)waitpid(pid, NULL, 0);
                 s_ad.child_pid = -1;
             }
+            /* Reap async BLE child if finished */
+            while (waitpid(-1, NULL, WNOHANG) > 0) {}
         } else {
             close(pfd[0]);
             close(pfd[1]);
