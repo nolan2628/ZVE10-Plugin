@@ -18,8 +18,12 @@ prefix = r'''
 #include <stdlib.h>
 #define WNOHANG 1
 #define SIGKILL 9
+#ifndef WIFEXITED
 #define WIFEXITED(s) (((s) & 127) == 0)
+#endif
+#ifndef WEXITSTATUS
 #define WEXITSTATUS(s) (((s) >> 8) & 255)
+#endif
 typedef int pid_t;
 static pid_t s_module_pid = -1;
 static int forks, waits, sleeps, kills, mode;
