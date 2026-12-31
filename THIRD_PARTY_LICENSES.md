@@ -152,3 +152,14 @@ were converted and fitted into ZV-E10 hardware parameter sets from source `.cube
 - Upstream repository: https://github.com/shenmintao/V-Log-Alchemy
 - License: Apache License, Version 2.0 (see `build-looks/vlog_alchemy/LICENSE` or https://www.apache.org/licenses/LICENSE-2.0)
 
+---
+
+## On-Camera AirDrop Stack (`seemoo-lab/owl`, `kaconAh/zr-airdrop`, `seemoo-lab/nexmon`, `BearSSL`, `OpenJPEG`)
+
+The standalone AirDrop runtime helpers in `research/zr-airdrop-src/` and `research/zve10-airdrop/` integrate and adapt:
+
+- **[`seemoo-lab/owl`](https://github.com/seemoo-lab/owl)** (`GPL-3.0`): Apple Wireless Direct Link (AWDL) daemon in `research/zr-airdrop-src/owl/` (`COPYING` retained in that directory), extended with `ev_poll.c`, `owl_io_linux.c`, `owl_netutils_zve10.c`, target-peer pinning, and wraparound-safe sync scheduling.
+- **[`kaconAh/zr-airdrop`](https://github.com/kaconAh/zr-airdrop)** (`GPL-3.0`): Wire protocol helpers (`research/zr-airdrop-src/ad_proto.c`, `ad_proto.h`) for AirDrop mDNS discovery, `bplist00` (`/Discover`, `/Ask`), `070707` `cpio`, and `dvzip`.
+- **[`seemoo-lab/nexmon`](https://github.com/seemoo-lab/nexmon)** (`GPL-3.0`): BCM4339A0 monitor-mode / Radiotap injection architecture adapted for Sony FW `6.37.39.113` in `research/zve10-airdrop/fw_patch/`.
+- **[`BearSSL`](https://bearssl.org/)** (`MIT`) and **[`uclouvain/openjpeg`](https://github.com/uclouvain/openjpeg)** (`BSD-2-Clause`): Fetched on demand by `research/zve10-airdrop/client/build_airdrop.py` (never vendored into Git) to link static TLS 1.2 (ChaCha20-Poly1305) and JPEG2000 `.jp2` `FileIcon` preview encoding into `zve10_airdrop.elf`.
+

@@ -183,7 +183,7 @@ message(STATUS "[ZVP] Profile=${ZVP_PROFILE_UPPER} Enabled=[${ZVP_ENABLED_FEAT_L
 set(ZVP_TJPGD_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/lvgl/src/libs/tjpgd")
 set(ZVP_TJPGD_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/zvp_tjpgd")
 set(ZVP_TJPGD_SOURCES "")
-if(ZVP_NEED_IMG_CODEC OR ZVP_EFF_FEAT_POSE_GUIDE)
+if(ZVP_NEED_IMG_CODEC OR ZVP_EFF_FEAT_POSE_GUIDE OR ZVP_EFF_FEAT_FILE_SHARE)
     file(MAKE_DIRECTORY "${ZVP_TJPGD_GEN_DIR}")
     configure_file("${ZVP_TJPGD_SRC_DIR}/tjpgd.c" "${ZVP_TJPGD_GEN_DIR}/tjpgd.c" COPYONLY)
     file(READ "${ZVP_TJPGD_SRC_DIR}/tjpgd.h" ZVP_TJPGD_H_RAW)
@@ -519,6 +519,7 @@ if(NOT ZVP_BUILD_HOST_TESTS)
             src/zvp_share_tls.c
             src/zvp_share_ftp.c
             src/zvp_share_plat.c
+            src/zvp_airdrop.c
             src/ui/page_share.c
         )
     endif()

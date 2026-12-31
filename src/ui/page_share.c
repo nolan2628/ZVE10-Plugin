@@ -1,6 +1,8 @@
 #include "zvp_ui_internal.h"
+#include "zvp_airdrop.h"
 #include "lvgl.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if ZVP_FEAT_FILE_SHARE
@@ -50,6 +52,32 @@ typedef struct zvp_share_ui_ctx {
 
     lv_obj_t *btn_ftp_push;
     lv_obj_t *lbl_ftp_push_val;
+
+    lv_obj_t *btn_airdrop;
+    lv_obj_t *lbl_airdrop_val;
+
+    /* AirDrop 设备选择与 SD 照片发送弹窗 */
+    lv_obj_t *ad_modal;
+    lv_obj_t *ad_btn_back;
+    lv_obj_t *ad_badge;
+    lv_obj_t *ad_lbl_badge;
+    lv_obj_t *ad_btn_scan;
+    lv_obj_t *ad_btn_prev;
+    lv_obj_t *ad_btn_next;
+    lv_obj_t *ad_img_thumb;
+    lv_obj_t *ad_lbl_photo;
+    lv_obj_t *ad_lbl_meta;
+    lv_obj_t *ad_lbl_status;
+    lv_obj_t *ad_list;
+    lv_obj_t *ad_lbl_hint;
+    lv_obj_t *ad_rows[ZVP_AD_MAX_PEERS];
+    uint32_t  ad_row_cnt;
+    zvp_ad_peer_t ad_cached_peers[ZVP_AD_MAX_PEERS];
+    uint32_t *ad_thumb_buf;
+    lv_image_dsc_t ad_thumb_dsc;
+    char      ad_thumb_path[96];
+    bool      ad_thumb_attached;
+    lv_timer_t *ad_timer;
 
     /* 二维码弹窗（按需创建、关闭即销毁） */
     lv_obj_t *qr_modal;
@@ -684,6 +712,441 @@ static void share_open_qr_modal(zvp_ui_t *ui, const zvp_runtime_t *rt)
 }
 
 /* ============================================================================
+ * 3.5. AirDrop 设备选择与 SD 照片发送弹窗 (640x372)
+ * ========================================================================== */
+static void share_close_ad_modal(zvp_ui_t *ui)
+{
+    if (s_sh.ad_timer) {
+        lv_timer_delete(s_sh.ad_timer);
+        s_sh.ad_timer = NULL;
+    }
+    zvp_airdrop_stop(true);
+    if (s_sh.ad_modal) {
+        if (s_sh.ad_img_thumb && s_sh.ad_thumb_attached) {
+            lv_image_set_src(s_sh.ad_img_thumb, NULL);
+            s_sh.ad_thumb_attached = false;
+        }
+        lv_obj_delete(s_sh.ad_modal);
+        s_sh.ad_modal = NULL;
+        s_sh.ad_btn_back = NULL;
+        s_sh.ad_badge = NULL;
+        s_sh.ad_lbl_badge = NULL;
+        s_sh.ad_btn_scan = NULL;
+        s_sh.ad_btn_prev = NULL;
+        s_sh.ad_btn_next = NULL;
+        s_sh.ad_img_thumb = NULL;
+        s_sh.ad_lbl_photo = NULL;
+        s_sh.ad_lbl_meta = NULL;
+        s_sh.ad_lbl_status = NULL;
+        s_sh.ad_list = NULL;
+        s_sh.ad_lbl_hint = NULL;
+        s_sh.ad_row_cnt = 0u;
+        s_sh.ad_thumb_path[0] = '\0';
+        free(s_sh.ad_thumb_buf);
+        s_sh.ad_thumb_buf = NULL;
+        memset(s_sh.ad_rows, 0, sizeof(s_sh.ad_rows));
+        memset(s_sh.ad_cached_peers, 0, sizeof(s_sh.ad_cached_peers));
+        if (ui && s_sh.btn_airdrop) {
+            zvp_ui_set_focus_obj(ui, s_sh.btn_airdrop);
+        }
+    }
+}
+
+static void on_ad_back_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    share_close_ad_modal(rt ? &rt->ui : NULL);
+}
+
+static void on_ad_scan_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) {
+        (void)zvp_airdrop_rescan(rt);
+        zvp_ui_refresh(&rt->ui);
+    }
+}
+
+static void on_ad_prev_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_airdrop_step_photo(-1);
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) zvp_ui_refresh(&rt->ui);
+}
+
+static void on_ad_next_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_airdrop_step_photo(1);
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) zvp_ui_refresh(&rt->ui);
+}
+
+static void on_ad_peer_clicked(lv_event_t *e)
+{
+    uint32_t idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) {
+        (void)zvp_airdrop_send_to_peer(rt, idx);
+        zvp_ui_refresh(&rt->ui);
+    }
+}
+
+static void on_ad_peer_toggle_clicked(lv_event_t *e)
+{
+    uint32_t idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    zvp_airdrop_toggle_peer_select(idx);
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) zvp_ui_refresh(&rt->ui);
+}
+
+static void on_ad_send_selected_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) {
+        (void)zvp_airdrop_send_to_selected(rt);
+        zvp_ui_refresh(&rt->ui);
+    }
+}
+
+static bool ad_peers_differ(const zvp_ad_snapshot_t *snap)
+{
+    if (snap->peer_count != s_sh.ad_row_cnt) return true;
+    for (uint32_t i = 0u; i < snap->peer_count; ++i) {
+        if (snap->peers[i].port != s_sh.ad_cached_peers[i].port ||
+            snap->peers[i].selected != s_sh.ad_cached_peers[i].selected ||
+            strcmp(snap->peers[i].ipv6, s_sh.ad_cached_peers[i].ipv6) != 0 ||
+            strcmp(snap->peers[i].name, s_sh.ad_cached_peers[i].name) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void share_ad_rebuild_list(const zvp_ad_snapshot_t *snap)
+{
+    if (!s_sh.ad_list) return;
+    lv_obj_clean(s_sh.ad_list);
+    s_sh.ad_row_cnt = 0u;
+    memset(s_sh.ad_rows, 0, sizeof(s_sh.ad_rows));
+
+    uint32_t n = snap->peer_count;
+    if (n > ZVP_AD_MAX_PEERS) n = ZVP_AD_MAX_PEERS;
+
+    /* When 2+ devices are found, show a 1-tap "Send to Selected (K/N)" multi-device button at top */
+    if (n >= 2u) {
+        uint32_t sel_cnt = 0u;
+        for (uint32_t i = 0u; i < n; ++i) {
+            if (snap->peers[i].selected) sel_cnt++;
+        }
+        lv_obj_t *ball = lv_button_create(s_sh.ad_list);
+        lv_obj_set_size(ball, 608, 44);
+        zvp_ui_style_m1_mini_btn(ball, sel_cnt > 0u ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_NEUTRAL);
+        lv_obj_add_event_cb(ball, on_ad_send_selected_clicked, LV_EVENT_CLICKED, NULL);
+        char abuf[64];
+        snprintf(abuf, sizeof(abuf), "Send Photo to Selected (%u/%u) >>",
+                 (unsigned)sel_cnt, (unsigned)n);
+        lv_obj_t *la = zvp_ui_make_label(ball, abuf, &zvp_font_zh18,
+                                         sel_cnt > 0u ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_TEXT_SUB);
+        lv_obj_center(la);
+    }
+
+    for (uint32_t i = 0u; i < n; ++i) {
+        s_sh.ad_cached_peers[i] = snap->peers[i];
+        lv_obj_t *cont = lv_obj_create(s_sh.ad_list);
+        lv_obj_set_size(cont, 608, 48);
+        lv_obj_set_style_bg_opa(cont, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(cont, 0, 0);
+        lv_obj_set_style_pad_all(cont, 0, 0);
+        lv_obj_clear_flag(cont, LV_OBJ_FLAG_SCROLLABLE);
+
+        /* Left multi-send checkbox toggle ([x] / [ ]) */
+        lv_obj_t *chk = lv_button_create(cont);
+        lv_obj_set_pos(chk, 0, 0);
+        lv_obj_set_size(chk, 48, 48);
+        zvp_ui_style_m1_mini_btn(chk, snap->peers[i].selected ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_NEUTRAL);
+        lv_obj_add_event_cb(chk, on_ad_peer_toggle_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+        lv_obj_t *lchk = zvp_ui_make_label(chk, snap->peers[i].selected ? "[x]" : "[ ]",
+                                           &zvp_font_zh18,
+                                           snap->peers[i].selected ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_TEXT_SUB);
+        lv_obj_center(lchk);
+
+        /* Main device button: 1-tap instant send to this single device */
+        lv_obj_t *row = lv_button_create(cont);
+        lv_obj_set_pos(row, 54, 0);
+        lv_obj_set_size(row, 554, 48);
+        zvp_ui_style_m1_row(row);
+        lv_obj_add_event_cb(row, on_ad_peer_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+
+        lv_obj_t *ln = zvp_ui_make_label(row, snap->peers[i].name, &zvp_font_zh20, ZVP_COLOR_WHITE);
+        lv_obj_set_pos(ln, 14, 12);
+        lv_obj_set_width(ln, 424);
+        lv_label_set_long_mode(ln, LV_LABEL_LONG_CLIP);
+
+        lv_obj_t *ls = zvp_ui_make_label(row, "Send >", &zvp_font_zh18, ZVP_COLOR_FOCUS_AMBER);
+        lv_obj_set_pos(ls, 450, 13);
+        lv_obj_set_width(ls, 90);
+        lv_obj_set_style_text_align(ls, LV_TEXT_ALIGN_RIGHT, 0);
+
+        s_sh.ad_rows[i] = row;
+        s_sh.ad_row_cnt++;
+    }
+
+    if (s_sh.ad_lbl_hint) {
+        zvp_ui_set_hidden_if_changed(s_sh.ad_lbl_hint, n > 0u);
+        if (n == 0u) {
+            const char *h = (snap->state == ZVP_AD_STARTING || snap->state == ZVP_AD_SCANNING)
+                                ? "Scanning nearby Apple devices..."
+                                : "Set iPhone/Mac AirDrop to Everyone, then tap Scan";
+            zvp_ui_set_label_if_changed(s_sh.ad_lbl_hint, h);
+        }
+    }
+}
+
+static void share_ad_refresh(void)
+{
+    if (!s_sh.ad_modal) return;
+    zvp_ad_snapshot_t snap;
+    zvp_airdrop_get_snapshot(&snap);
+
+    const char *blbl = "OFF";
+    zvp_ui_tone_t btone = ZVP_UI_TONE_NEUTRAL;
+    if (snap.state == ZVP_AD_STARTING) {
+        blbl = "INIT";
+        btone = ZVP_UI_TONE_AMBER;
+    } else if (snap.state == ZVP_AD_SCANNING) {
+        blbl = "LIVE";
+        btone = ZVP_UI_TONE_GREEN;
+    } else if (snap.state == ZVP_AD_READY) {
+        blbl = "READY";
+        btone = ZVP_UI_TONE_GREEN;
+    } else if (snap.state == ZVP_AD_SENDING) {
+        blbl = "SEND";
+        btone = ZVP_UI_TONE_AMBER;
+    } else if (snap.state == ZVP_AD_OK) {
+        blbl = "SENT";
+        btone = ZVP_UI_TONE_GREEN;
+    } else if (snap.state == ZVP_AD_ERR) {
+        blbl = "ERR";
+        btone = ZVP_UI_TONE_RED;
+    }
+    zvp_ui_set_m1_badge(s_sh.ad_badge, s_sh.ad_lbl_badge, blbl, btone);
+
+    if (s_sh.ad_lbl_photo) {
+        char pbuf[64], mbuf[64];
+        if (snap.photo_count > 0u && snap.cur_photo.name[0]) {
+            snprintf(pbuf, sizeof(pbuf), "%s", snap.cur_photo.name);
+            uint32_t kb = (uint32_t)(snap.cur_photo.size_bytes / 1024u);
+            if (kb >= 1024u) {
+                snprintf(mbuf, sizeof(mbuf), "%u.%u MB  |  %u / %u",
+                         (unsigned)(kb / 1024u),
+                         (unsigned)(((kb % 1024u) * 10u) / 1024u),
+                         (unsigned)(snap.photo_index + 1u),
+                         (unsigned)snap.photo_count);
+            } else {
+                snprintf(mbuf, sizeof(mbuf), "%u KB  |  %u / %u",
+                         (unsigned)kb,
+                         (unsigned)(snap.photo_index + 1u),
+                         (unsigned)snap.photo_count);
+            }
+        } else {
+            snprintf(pbuf, sizeof(pbuf), "No JPG photo on SD");
+            snprintf(mbuf, sizeof(mbuf), "Insert SD with DCIM photos");
+        }
+        zvp_ui_set_label_if_changed(s_sh.ad_lbl_photo, pbuf);
+        if (s_sh.ad_lbl_meta) zvp_ui_set_label_if_changed(s_sh.ad_lbl_meta, mbuf);
+    }
+
+    /* Update on-camera EXIF JPEG thumbnail whenever selected photo changes */
+    if (s_sh.ad_img_thumb && snap.photo_count > 0u && snap.cur_photo.path[0] &&
+        strcmp(s_sh.ad_thumb_path, snap.cur_photo.path) != 0) {
+        snprintf(s_sh.ad_thumb_path, sizeof(s_sh.ad_thumb_path), "%s", snap.cur_photo.path);
+        zvp_runtime_t *rt = zvp_runtime_get();
+        if (!s_sh.ad_thumb_buf) {
+            s_sh.ad_thumb_buf = (uint32_t *)malloc((size_t)ZVP_AD_THUMB_W * (size_t)ZVP_AD_THUMB_H * 4u);
+        }
+        if (rt && s_sh.ad_thumb_buf &&
+            zvp_airdrop_load_thumb(rt, snap.cur_photo.path, s_sh.ad_thumb_buf,
+                                   ZVP_AD_THUMB_W, ZVP_AD_THUMB_H) == 0) {
+            memset(&s_sh.ad_thumb_dsc, 0, sizeof(s_sh.ad_thumb_dsc));
+            s_sh.ad_thumb_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+            s_sh.ad_thumb_dsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
+            s_sh.ad_thumb_dsc.header.w = ZVP_AD_THUMB_W;
+            s_sh.ad_thumb_dsc.header.h = ZVP_AD_THUMB_H;
+            s_sh.ad_thumb_dsc.header.stride = ZVP_AD_THUMB_W * 4u;
+            s_sh.ad_thumb_dsc.data_size = (uint32_t)ZVP_AD_THUMB_W * (uint32_t)ZVP_AD_THUMB_H * 4u;
+            s_sh.ad_thumb_dsc.data = (const uint8_t *)s_sh.ad_thumb_buf;
+            lv_image_set_src(s_sh.ad_img_thumb, &s_sh.ad_thumb_dsc);
+            s_sh.ad_thumb_attached = true;
+            lv_obj_clear_flag(s_sh.ad_img_thumb, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_invalidate(s_sh.ad_img_thumb);
+        } else if (s_sh.ad_thumb_attached) {
+            lv_image_set_src(s_sh.ad_img_thumb, NULL);
+            s_sh.ad_thumb_attached = false;
+            lv_obj_add_flag(s_sh.ad_img_thumb, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    if (s_sh.ad_lbl_status) {
+        zvp_ui_set_label_if_changed(s_sh.ad_lbl_status, snap.status_text);
+        lv_color_t scol = ZVP_COLOR_TEXT_SUB;
+        if (snap.state == ZVP_AD_OK) scol = ZVP_COLOR_EDIT_GREEN;
+        else if (snap.state == ZVP_AD_ERR) scol = ZVP_COLOR_DANGER_RED;
+        else if (snap.state == ZVP_AD_SENDING || snap.state == ZVP_AD_SCANNING) scol = ZVP_COLOR_FOCUS_AMBER;
+        zvp_ui_set_text_color_if_changed(s_sh.ad_lbl_status, scol);
+    }
+
+    if (ad_peers_differ(&snap)) {
+        share_ad_rebuild_list(&snap);
+    } else if (snap.peer_count == 0u && s_sh.ad_lbl_hint) {
+        const char *h = (snap.state == ZVP_AD_STARTING || snap.state == ZVP_AD_SCANNING)
+                            ? "Scanning nearby Apple devices..."
+                            : "Set iPhone/Mac AirDrop to Everyone, then tap Scan";
+        zvp_ui_set_label_if_changed(s_sh.ad_lbl_hint, h);
+    }
+}
+
+static void on_ad_timer_cb(lv_timer_t *t)
+{
+    (void)t;
+    if (s_sh.ad_modal) {
+        share_ad_refresh();
+    }
+}
+
+static void share_open_ad_modal(zvp_ui_t *ui, zvp_runtime_t *rt)
+{
+    if (!ui || !rt || !s_sh.sub_win) return;
+    share_close_ap_modal(ui);
+    share_close_qr_modal(ui);
+    share_close_ad_modal(ui);
+
+    lv_obj_t *m = lv_obj_create(s_sh.sub_win);
+    lv_obj_set_pos(m, 0, 0);
+    lv_obj_set_size(m, ZVP_SCREEN_WIDTH, 372);
+    lv_obj_set_style_bg_color(m, ZVP_COLOR_M1_CANVAS, 0);
+    lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(m, 0, 0);
+    lv_obj_set_style_radius(m, 0, 0);
+    lv_obj_set_style_pad_all(m, 0, 0);
+    lv_obj_clear_flag(m, LV_OBJ_FLAG_SCROLLABLE);
+    s_sh.ad_modal = m;
+
+    /* Top bar (y=5, h=40) */
+    s_sh.ad_btn_back = lv_button_create(m);
+    lv_obj_set_pos(s_sh.ad_btn_back, 16, 5);
+    lv_obj_set_size(s_sh.ad_btn_back, 92, 40);
+    zvp_ui_style_m1_mini_btn(s_sh.ad_btn_back, ZVP_UI_TONE_NEUTRAL);
+    lv_obj_add_event_cb(s_sh.ad_btn_back, on_ad_back_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *lbk = zvp_ui_make_label(s_sh.ad_btn_back, "< Back", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    lv_obj_center(lbk);
+
+    lv_obj_t *lt = zvp_ui_make_label(m, "AirDrop (SD Photo)", &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_set_pos(lt, 118, 12);
+    lv_obj_set_width(lt, 250);
+    lv_label_set_long_mode(lt, LV_LABEL_LONG_CLIP);
+
+    s_sh.ad_badge = zvp_ui_make_m1_badge(m, &s_sh.ad_lbl_badge);
+    lv_obj_set_pos(s_sh.ad_badge, 396, 10);
+
+    s_sh.ad_btn_scan = lv_button_create(m);
+    lv_obj_set_pos(s_sh.ad_btn_scan, 514, 5);
+    lv_obj_set_size(s_sh.ad_btn_scan, 110, 40);
+    zvp_ui_style_m1_mini_btn(s_sh.ad_btn_scan, ZVP_UI_TONE_AMBER);
+    lv_obj_add_event_cb(s_sh.ad_btn_scan, on_ad_scan_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *lsc = zvp_ui_make_label(s_sh.ad_btn_scan, "Scan", &zvp_font_zh18, ZVP_COLOR_FOCUS_AMBER);
+    lv_obj_center(lsc);
+
+    (void)zvp_ui_make_divider(m, 16, 49, 608, 1, ZVP_UI_OPA_B1_DIVIDER);
+
+    /* Photo preview + selector row (y=54, h=96) with live EXIF thumbnail */
+    s_sh.ad_btn_prev = lv_button_create(m);
+    lv_obj_set_pos(s_sh.ad_btn_prev, 16, 54);
+    lv_obj_set_size(s_sh.ad_btn_prev, 48, 96);
+    zvp_ui_style_m1_mini_btn(s_sh.ad_btn_prev, ZVP_UI_TONE_NEUTRAL);
+    lv_obj_add_event_cb(s_sh.ad_btn_prev, on_ad_prev_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *lpr = zvp_ui_make_label(s_sh.ad_btn_prev, "<", &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_center(lpr);
+
+    lv_obj_t *pcard = zvp_ui_make_panel(m, 70, 54, 500, 96, LV_OPA_COVER);
+    lv_obj_set_style_bg_color(pcard, ZVP_COLOR_M1_CARD, 0);
+    lv_obj_clear_flag(pcard, LV_OBJ_FLAG_CLICKABLE);
+
+    /* Thumbnail frame (120x80) on left of photo card */
+    lv_obj_t *tbox = zvp_ui_make_panel(pcard, 8, 8, ZVP_AD_THUMB_W, ZVP_AD_THUMB_H, LV_OPA_COVER);
+    lv_obj_set_style_bg_color(tbox, lv_color_hex(0x181C24), 0);
+    lv_obj_set_style_border_width(tbox, 1, 0);
+    lv_obj_set_style_border_color(tbox, ZVP_COLOR_M1_BORDER, 0);
+    lv_obj_set_style_radius(tbox, 4, 0);
+    lv_obj_set_style_pad_all(tbox, 0, 0);
+    lv_obj_clear_flag(tbox, LV_OBJ_FLAG_CLICKABLE);
+    s_sh.ad_img_thumb = lv_image_create(tbox);
+    lv_obj_set_pos(s_sh.ad_img_thumb, 0, 0);
+    lv_obj_set_size(s_sh.ad_img_thumb, ZVP_AD_THUMB_W, ZVP_AD_THUMB_H);
+    lv_obj_add_flag(s_sh.ad_img_thumb, LV_OBJ_FLAG_HIDDEN);
+
+    s_sh.ad_lbl_photo = zvp_ui_make_label(pcard, "Loading SD photos...", &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_set_pos(s_sh.ad_lbl_photo, 138, 10);
+    lv_obj_set_width(s_sh.ad_lbl_photo, 352);
+    lv_label_set_long_mode(s_sh.ad_lbl_photo, LV_LABEL_LONG_CLIP);
+
+    s_sh.ad_lbl_meta = zvp_ui_make_label(pcard, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    lv_obj_set_pos(s_sh.ad_lbl_meta, 138, 38);
+    lv_obj_set_width(s_sh.ad_lbl_meta, 352);
+    lv_label_set_long_mode(s_sh.ad_lbl_meta, LV_LABEL_LONG_CLIP);
+
+    s_sh.ad_lbl_status = zvp_ui_make_label(pcard, "Initializing AirDrop...", &zvp_font_zh18, ZVP_COLOR_FOCUS_AMBER);
+    lv_obj_set_pos(s_sh.ad_lbl_status, 138, 66);
+    lv_obj_set_width(s_sh.ad_lbl_status, 352);
+    lv_label_set_long_mode(s_sh.ad_lbl_status, LV_LABEL_LONG_CLIP);
+
+    s_sh.ad_btn_next = lv_button_create(m);
+    lv_obj_set_pos(s_sh.ad_btn_next, 576, 54);
+    lv_obj_set_size(s_sh.ad_btn_next, 48, 96);
+    zvp_ui_style_m1_mini_btn(s_sh.ad_btn_next, ZVP_UI_TONE_NEUTRAL);
+    lv_obj_add_event_cb(s_sh.ad_btn_next, on_ad_next_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *lnx = zvp_ui_make_label(s_sh.ad_btn_next, ">", &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_center(lnx);
+
+    /* Scrollable device list (y=158, h=206) */
+    lv_obj_t *list = lv_obj_create(m);
+    lv_obj_set_pos(list, 16, 158);
+    lv_obj_set_size(list, 608, 206);
+    lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(list, 0, 0);
+    lv_obj_set_style_pad_all(list, 0, 0);
+    lv_obj_set_style_pad_row(list, 6, 0);
+    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    lv_obj_clear_flag(list, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
+    s_sh.ad_list = list;
+
+    s_sh.ad_lbl_hint = zvp_ui_make_label(m, "Scanning nearby Apple devices...", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    lv_obj_set_pos(s_sh.ad_lbl_hint, 32, 238);
+    lv_obj_set_width(s_sh.ad_lbl_hint, 576);
+    lv_obj_set_style_text_align(s_sh.ad_lbl_hint, LV_TEXT_ALIGN_CENTER, 0);
+
+    zvp_ui_set_focus_obj(ui, s_sh.ad_btn_scan);
+    s_sh.ad_timer = lv_timer_create(on_ad_timer_cb, 200u, NULL);
+    (void)zvp_airdrop_start_scan(rt);
+    share_ad_refresh();
+}
+
+static void on_airdrop_clicked(lv_event_t *e)
+{
+    (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) return;
+    share_open_ad_modal(&rt->ui, rt);
+}
+
+/* ============================================================================
  * 4. 共享主子页回调与构建
  * ========================================================================== */
 static void on_back_clicked(lv_event_t *e)
@@ -691,6 +1154,7 @@ static void on_back_clicked(lv_event_t *e)
     (void)e;
     zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
+    share_close_ad_modal(&rt->ui);
     share_close_ap_modal(&rt->ui);
     share_close_qr_modal(&rt->ui);
     if (s_sh.on_back) s_sh.on_back(&rt->ui);
@@ -884,25 +1348,30 @@ void zvp_ui_share_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
                                     ZVP_TR("开机自启", "Auto Start", "Tự khởi động", "起動時自動ON", "เปิดอัตโนมัติ", "Mulai Oto", "開機自啟"),
                                     on_auto_start_clicked, &s_sh.lbl_auto_start_val);
 
-    /* 行 3 (y=290, h=68): 通栏立即推图 */
+    /* 行 3 (y=290, h=68): 左 FTP 立即推图 + 右 AirDrop 直传 Apple */
     s_sh.btn_ftp_push = lv_button_create(win);
     lv_obj_set_pos(s_sh.btn_ftp_push, 16, 290);
-    lv_obj_set_size(s_sh.btn_ftp_push, 608, 68);
+    lv_obj_set_size(s_sh.btn_ftp_push, 299, 68);
     zvp_ui_style_m1_card(s_sh.btn_ftp_push, false);
     lv_obj_add_event_cb(s_sh.btn_ftp_push, on_ftp_push_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *lf_t = zvp_ui_make_label(s_sh.btn_ftp_push,
-                                       ZVP_TR("立即推送待传照片到 FTP 服务器",
-                                              "Push Pending Photos to FTP Now",
-                                              "Đẩy ngay ảnh chờ lên FTP",
-                                              "未送信写真を今すぐFTPへ送信",
-                                              "ส่งภาพที่รออยู่ไป FTP ทันที", "Kirim Foto Tertunda ke FTP", "立即推送待傳照片到 FTP 伺服器"),
-                                       &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lf_t, 16, 10);
-    s_sh.lbl_ftp_push_val = zvp_ui_make_label(s_sh.btn_ftp_push, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sh.lbl_ftp_push_val, 16, 39);
-    lv_obj_set_width(s_sh.lbl_ftp_push_val, 576);
+                                       ZVP_TR("立即推送到 FTP",
+                                              "Push FTP Now",
+                                              "Đẩy lên FTP",
+                                              "今すぐFTP送信",
+                                              "ส่งไป FTP ทันที", "Kirim FTP", "立即推送到 FTP"),
+                                       &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    lv_obj_set_pos(lf_t, 12, 10);
+    s_sh.lbl_ftp_push_val = zvp_ui_make_label(s_sh.btn_ftp_push, "", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    lv_obj_set_pos(s_sh.lbl_ftp_push_val, 12, 36);
+    lv_obj_set_width(s_sh.lbl_ftp_push_val, 275);
     lv_label_set_long_mode(s_sh.lbl_ftp_push_val, LV_LABEL_LONG_CLIP);
+
+    s_sh.btn_airdrop = make_tile(win, 325, 290, 299, 68,
+                                 "Apple AirDrop",
+                                 on_airdrop_clicked, &s_sh.lbl_airdrop_val);
+    zvp_ui_set_m1_card_active(s_sh.btn_airdrop, true);
 }
 
 void zvp_ui_share_subpage_show(zvp_ui_t *ui, zvp_runtime_t *rt, bool show)
@@ -910,6 +1379,7 @@ void zvp_ui_share_subpage_show(zvp_ui_t *ui, zvp_runtime_t *rt, bool show)
     if (!s_sh.sub_win) return;
     s_sh.sub_open = show;
     if (!show) {
+        share_close_ad_modal(ui);
         share_close_ap_modal(ui);
         share_close_qr_modal(ui);
     }
@@ -1014,6 +1484,10 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         ftp_auto ? ZVP_TR("自动开启", "Auto ON", "Tự động bật", "自動オン", "อัตโนมัติเปิด", "Oto ON", "自動開啟")
                  : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"));
 
+    if (s_sh.ad_modal) {
+        share_ad_refresh();
+    }
+
     bool auto_start = (sh->cfg.auto_start != 0u);
     zvp_ui_set_m1_card_active(s_sh.btn_auto_start, auto_start);
     zvp_ui_set_label_if_changed(
@@ -1022,11 +1496,61 @@ void zvp_ui_share_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
                    : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"));
 
     zvp_ui_set_label_if_changed(s_sh.lbl_ftp_push_val, sh->ftp_status_text);
+    if (s_sh.lbl_airdrop_val) {
+        zvp_ui_set_label_if_changed(s_sh.lbl_airdrop_val, "Select Device >");
+    }
 }
 
 bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
 {
     if (!s_sh.sub_open) return false;
+    if (s_sh.ad_modal) {
+        lv_obj_t *cur = ui->focused_obj;
+        if (cur == s_sh.ad_btn_back) {
+            if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.ad_btn_scan);
+            else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.ad_btn_prev);
+            else if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_LEFT)) share_close_ad_modal(ui);
+            return true;
+        }
+        if (cur == s_sh.ad_btn_scan) {
+            if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.ad_btn_back);
+            else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.ad_btn_next);
+            else if (act_mask & ZVP_ACT_NAV_ENTER) on_ad_scan_clicked(NULL);
+            return true;
+        }
+        if (cur == s_sh.ad_btn_prev) {
+            if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.ad_btn_back);
+            else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.ad_btn_next);
+            else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.ad_btn_back);
+            else if (act_mask & ZVP_ACT_NAV_DOWN && s_sh.ad_row_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.ad_rows[0]);
+            else if (act_mask & ZVP_ACT_NAV_ENTER) on_ad_prev_clicked(NULL);
+            return true;
+        }
+        if (cur == s_sh.ad_btn_next) {
+            if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.ad_btn_scan);
+            else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.ad_btn_prev);
+            else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT) && s_sh.ad_row_cnt > 0u) zvp_ui_set_focus_obj(ui, s_sh.ad_rows[0]);
+            else if (act_mask & ZVP_ACT_NAV_ENTER) on_ad_next_clicked(NULL);
+            return true;
+        }
+        for (uint32_t i = 0u; i < s_sh.ad_row_cnt; ++i) {
+            if (cur == s_sh.ad_rows[i]) {
+                if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) {
+                    zvp_ui_set_focus_obj(ui, (i > 0u) ? s_sh.ad_rows[i - 1u] : s_sh.ad_btn_next);
+                } else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
+                    if (i + 1u < s_sh.ad_row_cnt) zvp_ui_set_focus_obj(ui, s_sh.ad_rows[i + 1u]);
+                } else if (act_mask & ZVP_ACT_NAV_LEFT) {
+                    share_close_ad_modal(ui);
+                } else if (act_mask & ZVP_ACT_NAV_ENTER) {
+                    (void)zvp_airdrop_send_to_peer(rt, i);
+                    zvp_ui_refresh(ui);
+                }
+                return true;
+            }
+        }
+        if (act_mask & ZVP_ACT_NAV_LEFT) share_close_ad_modal(ui);
+        return true;
+    }
     if (s_sh.kb_modal) {
         if (act_mask & ZVP_ACT_NAV_LEFT) {
             share_close_kb_modal(ui);
@@ -1148,13 +1672,22 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
     if (cur == s_sh.btn_auto_start) {
         if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_channel);
         else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_auto);
-        else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
+        else if (act_mask & ZVP_ACT_NAV_DOWN) zvp_ui_set_focus_obj(ui, s_sh.btn_airdrop);
+        else if (act_mask & ZVP_ACT_DIAL_NEXT) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_auto_start_clicked(NULL);
         return true;
     }
     if (cur == s_sh.btn_ftp_push) {
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_qr);
+        else if (act_mask & ZVP_ACT_DIAL_PREV) zvp_ui_set_focus_obj(ui, s_sh.btn_auto_start);
+        else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sh.btn_airdrop);
         else if (act_mask & ZVP_ACT_NAV_ENTER) on_ftp_push_clicked(NULL);
+        return true;
+    }
+    if (cur == s_sh.btn_airdrop) {
+        if (act_mask & ZVP_ACT_NAV_UP) zvp_ui_set_focus_obj(ui, s_sh.btn_auto_start);
+        else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sh.btn_ftp_push);
+        else if (act_mask & ZVP_ACT_NAV_ENTER) share_open_ad_modal(ui, rt);
         return true;
     }
     return false;
@@ -1162,6 +1695,7 @@ bool zvp_ui_share_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
 
 void zvp_ui_share_reset_state(void)
 {
+    share_close_ad_modal(NULL);
     share_close_ap_modal(NULL);
     share_close_qr_modal(NULL);
     s_sh.sub_open = false;

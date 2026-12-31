@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "zvp_runtime.h"
+#include "zvp_airdrop.h"
 #include "hal/zvp_hal.h"
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -1819,6 +1820,7 @@ static void share_plat_shutdown_internal(bool allow_fork)
         (void)fn_join(s_worker_tid, NULL);
         s_worker_active = false;
     }
+    zvp_airdrop_stop(allow_fork);
     zvp_share_ftp_stop();
     zvp_share_http_stop();
     (void)share_plat_wifi_down_ex(allow_fork);
@@ -1829,7 +1831,8 @@ static void share_plat_shutdown_internal(bool allow_fork)
 bool zvp_share_plat_is_wifi_active(void)
 {
     return s_hw_owned_by_us || s_started_by_us || s_worker_running ||
-           s_wpa_pid > 1 || s_dhcpd_pid > 1 || s_pump_started;
+           s_wpa_pid > 1 || s_dhcpd_pid > 1 || s_pump_started ||
+           zvp_airdrop_is_active();
 }
 
 void zvp_share_plat_quiesce(void)
