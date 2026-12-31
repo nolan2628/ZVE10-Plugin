@@ -12,6 +12,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -134,7 +135,9 @@ static bool ad_cancelled(void)
 
 /* Module entry/exit may block in the SDIO driver. Keep it outside im.elf,
  * bound the wait, and never overlap another operation with a stuck child.
- * Caller holds s_stack_lock; child only uses syscall and _exit after fork. */
+ * Caller holds s_stack_lock; child only uses async-signal-safe syscalls.
+ * Use a pipe to retrieve the exact errno because im.elf catches SIGCHLD and
+ * may reap the child before waitpid() runs (which otherwise yields -ECHILD). */
 static int ad_module_call(long nr, unsigned long a, unsigned long b,
                           unsigned long c)
 {
@@ -143,22 +146,83 @@ static int ad_module_call(long nr, unsigned long a, unsigned long b,
         if (got == 0 || (got < 0 && errno != ECHILD)) return -EBUSY;
         s_module_pid = -1;
     }
+    int pfd[2] = { -1, -1 };
+    if (pipe(pfd) != 0) return -errno;
     pid_t pid = fork();
-    if (pid < 0) return -errno;
-    if (pid == 0) {
-        long rc = syscall(nr, a, b, c);
-        _exit(rc == 0 ? 0 : (errno > 0 && errno < 256 ? errno : EIO));
+    if (pid < 0) {
+        int err = errno;
+        close(pfd[0]);
+        close(pfd[1]);
+        return -err;
     }
+    if (pid == 0) {
+        close(pfd[0]);
+        errno = 0;
+        long rc = syscall(nr, a, b, c);
+        int err = (rc == 0) ? 0 : (errno > 0 && errno < 256 ? errno : EIO);
+        unsigned char byte = (unsigned char)err;
+        ssize_t wr;
+        do {
+            wr = write(pfd[1], &byte, 1);
+        } while (wr < 0 && errno == EINTR);
+        close(pfd[1]);
+        _exit(err);
+    }
+    close(pfd[1]);
     s_module_pid = pid;
+    unsigned char res = 0;
+    bool have_res = false;
+    bool child_gone = false;
     for (int i = 0; i < 150; ++i) {
+        if (!have_res && !child_gone) {
+            struct pollfd p = { pfd[0], POLLIN, 0 };
+            int pr = poll(&p, 1, 100);
+            if (pr > 0) {
+                ssize_t r = read(pfd[0], &res, 1);
+                if (r == 1) {
+                    have_res = true;
+                } else if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN)) {
+                    child_gone = true;
+                }
+            } else if (pr < 0 && errno != EINTR) {
+                child_gone = true;
+            }
+        }
         int st = 0;
         pid_t got = waitpid(pid, &st, WNOHANG);
         if (got == pid) {
             s_module_pid = -1;
+            close(pfd[0]);
+            if (have_res) return -(int)res;
             return WIFEXITED(st) ? -WEXITSTATUS(st) : -EIO;
         }
-        if (got < 0 && errno != EINTR) return -errno;
-        usleep(100000);
+        if (got < 0 && errno == ECHILD) {
+            /* im.elf reaped the child before waitpid(); trust the pipe result. */
+            if (have_res) {
+                s_module_pid = -1;
+                close(pfd[0]);
+                return -(int)res;
+            }
+            if (child_gone) {
+                s_module_pid = -1;
+                close(pfd[0]);
+                return -EIO;
+            }
+            continue;
+        }
+        if (got < 0 && errno != EINTR) {
+            int err = errno;
+            close(pfd[0]);
+            return -err;
+        }
+        if (have_res || child_gone) {
+            usleep(10000);
+        }
+    }
+    close(pfd[0]);
+    if (have_res) {
+        s_module_pid = -1;
+        return -(int)res;
     }
     kill(pid, SIGKILL);
     /* A task in uninterruptible kernel sleep may not exit yet. Retain its
