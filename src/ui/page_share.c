@@ -854,9 +854,12 @@ static void share_ad_refresh(void)
 
     const char *blbl = "OFF";
     zvp_ui_tone_t btone = ZVP_UI_TONE_NEUTRAL;
-    if (snap.state == ZVP_AD_STARTING || snap.state == ZVP_AD_SCANNING) {
-        blbl = "SCAN";
+    if (snap.state == ZVP_AD_STARTING) {
+        blbl = "INIT";
         btone = ZVP_UI_TONE_AMBER;
+    } else if (snap.state == ZVP_AD_SCANNING) {
+        blbl = "LIVE";
+        btone = ZVP_UI_TONE_GREEN;
     } else if (snap.state == ZVP_AD_READY) {
         blbl = "READY";
         btone = ZVP_UI_TONE_GREEN;
@@ -1069,7 +1072,7 @@ static void share_open_ad_modal(zvp_ui_t *ui, zvp_runtime_t *rt)
     lv_obj_set_style_text_align(s_sh.ad_lbl_hint, LV_TEXT_ALIGN_CENTER, 0);
 
     zvp_ui_set_focus_obj(ui, s_sh.ad_btn_scan);
-    s_sh.ad_timer = lv_timer_create(on_ad_timer_cb, 300u, NULL);
+    s_sh.ad_timer = lv_timer_create(on_ad_timer_cb, 200u, NULL);
     (void)zvp_airdrop_start_scan(rt);
     share_ad_refresh();
 }

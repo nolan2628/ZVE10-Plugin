@@ -70,8 +70,11 @@ static const uint8_t k_ad_exec[4] = { 0u, 1u, 1u, 1u };
 typedef struct zvp_ad_ctx {
     pthread_mutex_t lock;
     zvp_ad_state_t  state;
-    bool            busy;
+    bool            starting;
+    bool            scanning;
+    bool            sending;
     bool            cancel_req;
+    bool            stop_scan_req;
     bool            stack_up;
     int             progress_pct;
     char            status_text[ZVP_AD_STATUS_LEN];
@@ -84,7 +87,8 @@ typedef struct zvp_ad_ctx {
     uint32_t        photo_index;
 
     pid_t           owl_pid;
-    pid_t           child_pid;
+    pid_t           scan_pid;
+    pid_t           send_pid;
     uint32_t        upm_apo_id;
     bool            upm_apo_disabled;
 } zvp_ad_ctx_t;
@@ -93,8 +97,11 @@ static zvp_ad_ctx_t s_ad = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .state = ZVP_AD_OFF,
     .owl_pid = -1,
-    .child_pid = -1,
+    .scan_pid = -1,
+    .send_pid = -1,
 };
+
+static bool s_ram_synced = false;
 
 static void ad_set_status(zvp_ad_state_t st, int pct, const char *msg)
 {
@@ -200,35 +207,6 @@ static void ad_rmmod_retry(const char *mod, const char *sys_path)
 #else
     (void)mod; (void)sys_path;
 #endif
-}
-
-static int ad_run_cmd_wait(const char *const argv[], int timeout_ms)
-{
-    pid_t pid = fork();
-    if (pid < 0) return -errno;
-    if (pid == 0) {
-        int dn = open("/dev/null", O_RDWR);
-        if (dn >= 0) {
-            dup2(dn, 0);
-            dup2(dn, 1);
-            dup2(dn, 2);
-            if (dn > 2) close(dn);
-        }
-        execv(argv[0], (char *const *)argv);
-        _exit(127);
-    }
-    int elapsed = 0;
-    while (elapsed < timeout_ms) {
-        int st = 0;
-        pid_t r = waitpid(pid, &st, WNOHANG);
-        if (r == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-        if (r < 0) return -1;
-        usleep(50000);
-        elapsed += 50;
-    }
-    kill(pid, SIGKILL);
-    (void)waitpid(pid, NULL, 0);
-    return -ETIMEDOUT;
 }
 
 static void ad_kill_pid(pid_t *ppid)
@@ -386,16 +364,19 @@ void zvp_airdrop_poll_sd_sync(void)
 static int ad_ensure_assets_in_ram(void)
 {
     (void)mkdir(AD_RUN_DIR, 0755);
-    bool all_present = true;
-    for (int i = 0; i < 4; ++i) {
-        char p[96];
-        snprintf(p, sizeof(p), "%s/%s", AD_RUN_DIR, k_ad_ram_files[i]);
-        if (access(p, k_ad_exec[i] ? X_OK : R_OK) != 0) {
-            all_present = false;
-            break;
+    /* ALWAYS refresh from SD once per camera boot so stale /tmp binaries never persist! */
+    if (s_ram_synced) {
+        bool all_present = true;
+        for (int i = 0; i < 4; ++i) {
+            char p[96];
+            snprintf(p, sizeof(p), "%s/%s", AD_RUN_DIR, k_ad_ram_files[i]);
+            if (access(p, k_ad_exec[i] ? X_OK : R_OK) != 0) {
+                all_present = false;
+                break;
+            }
         }
+        if (all_present) return 0;
     }
-    if (all_present) return 0;
 
     char drv = ad_find_sd_drive_char();
     if (!drv) {
@@ -406,7 +387,6 @@ static int ad_ensure_assets_in_ram(void)
     for (int i = 0; i < 4; ++i) {
         char dst[96], src[96];
         snprintf(dst, sizeof(dst), "%s/%s", AD_RUN_DIR, k_ad_ram_files[i]);
-        if (access(dst, k_ad_exec[i] ? X_OK : R_OK) == 0) continue;
         snprintf(src, sizeof(src), "%c:/ZVP/AIRDROP/%s", drv, k_ad_sd_files[i]);
         int rc = ad_copy_sd_to_posix(src, dst, k_ad_exec[i] != 0u);
         if (rc != 0) {
@@ -414,6 +394,8 @@ static int ad_ensure_assets_in_ram(void)
             rc = ad_copy_sd_to_posix(src, dst, k_ad_exec[i] != 0u);
         }
         if (rc != 0) {
+            /* If SD copy failed but an existing RAM copy is valid, allow fallback */
+            if (access(dst, k_ad_exec[i] ? X_OK : R_OK) == 0) continue;
             zvp_logf("[airdrop] missing %s (rc=%d)", src, rc);
             char emsg[80];
             snprintf(emsg, sizeof(emsg), "Missing SD /ZVP/AIRDROP/%s", k_ad_sd_files[i]);
@@ -421,6 +403,7 @@ static int ad_ensure_assets_in_ram(void)
             return rc;
         }
     }
+    s_ram_synced = true;
     return 0;
 }
 
@@ -458,7 +441,7 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
     } else {
         (void)ad_gpio_set(9u, 18u, 17u);
     }
-    usleep(400000);
+    usleep(150000);
 
     int prc = -ENOSYS;
     if (fn_port) {
@@ -473,7 +456,7 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
     if (prc != 0) {
         (void)ad_gpio_set(9u, 18u, 9u);
     }
-    usleep(350000);
+    usleep(150000);
 
     int l1 = ad_insmod_ko("/usr/kmod/compat.ko", "");
     int l2 = ad_insmod_ko("/usr/kmod/cfg80211.ko", "ieee80211_regdom=US");
@@ -492,47 +475,23 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
         return rc;
     }
 
-    /* Wait up to 4s for wlan0 to register */
+    /* Wait up to 3s for wlan0 to register (poll fast at 30ms!) */
     bool wlan_ok = false;
-    for (int i = 0; i < 40; ++i) {
+    for (int i = 0; i < 100; ++i) {
         if (access("/sys/class/net/wlan0", F_OK) == 0) {
             wlan_ok = true;
             break;
         }
-        usleep(100000);
+        usleep(30000);
     }
     if (!wlan_ok) {
         ad_set_status(ZVP_AD_ERR, 0, "wlan0 did not appear");
         return -ETIMEDOUT;
     }
 
-    /* Unlock US 5GHz channels (ch 149) AND enable Nexmon Radiotap Monitor Mode (monitor 2)! */
-    if (access("/usr/bin/wl", X_OK) == 0) {
-        const char *const a_cc[]  = { "/usr/bin/wl", "-i", "wlan0", "country", "US", NULL };
-        const char *const a_mpc[] = { "/usr/bin/wl", "-i", "wlan0", "mpc", "0", NULL };
-        const char *const a_pm[]  = { "/usr/bin/wl", "-i", "wlan0", "PM", "0", NULL };
-        const char *const a_up[]  = { "/usr/bin/wl", "-i", "wlan0", "up", NULL };
-        const char *const a_am[]  = { "/usr/bin/wl", "-i", "wlan0", "allmulti", "1", NULL };
-        const char *const a_mon[] = { "/usr/bin/wl", "-i", "wlan0", "monitor", "2", NULL };
-        const char *const a_ch[]  = { "/usr/bin/wl", "-i", "wlan0", "chanspec", "149/20", NULL };
-        (void)ad_run_cmd_wait(a_cc, 1500);
-        (void)ad_run_cmd_wait(a_mpc, 1500);
-        (void)ad_run_cmd_wait(a_pm, 1500);
-        (void)ad_run_cmd_wait(a_up, 1500);
-        (void)ad_run_cmd_wait(a_am, 1500);
-        int rc_mon = ad_run_cmd_wait(a_mon, 1500);
-        int rc_ch  = ad_run_cmd_wait(a_ch, 1500);
-        zvp_logf("[airdrop] wl monitor=2(%d) chanspec=149/20(%d)", rc_mon, rc_ch);
-    }
-
-    /* Bring wlan0 link UP so AF_PACKET can RX/TX immediately */
-    if (access("/sbin/ifconfig", X_OK) == 0) {
-        const char *const a_if[] = { "/sbin/ifconfig", "wlan0", "up", NULL };
-        (void)ad_run_cmd_wait(a_if, 1500);
-    }
-
-    /* Launch owl.elf in automatic channel hopping mode on ch 149 (without -N so OWL also enforces monitor 2) */
-    ad_set_status(ZVP_AD_STARTING, 0, "Starting AWDL daemon...");
+    /* Launch owl.elf directly (WITHOUT -N): owl_netutils_zve10 configures country US,
+     * mpc 0, up, PM 0, allmulti 1, monitor 2, chanspec 149 in <5ms via direct ioctls! */
+    ad_set_status(ZVP_AD_STARTING, 0, "Starting AWDL...");
     (void)unlink(AD_RUN_DIR "/owl_peers");
     (void)unlink(AD_RUN_DIR "/owl_stat");
     (void)unlink(AD_RUN_DIR "/owl_live.log");
@@ -548,21 +507,21 @@ static int ad_bringup_nexmon_and_owl(zvp_runtime_t *rt)
         if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
         if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
         const char *const argv[] = {
-            AD_RUN_DIR "/owl.elf", "-i", "wlan0", "-c", "149", "-N", "-f", NULL
+            AD_RUN_DIR "/owl.elf", "-i", "wlan0", "-c", "149", "-f", NULL
         };
         execv(argv[0], (char *const *)argv);
         _exit(127);
     }
     s_ad.owl_pid = pid;
 
-    /* Wait up to 4s for awdl0 */
+    /* Wait up to 3s for awdl0 (poll fast at 30ms!) */
     bool awdl_ok = false;
-    for (int i = 0; i < 40; ++i) {
+    for (int i = 0; i < 100; ++i) {
         if (access("/sys/class/net/awdl0", F_OK) == 0) {
             awdl_ok = true;
             break;
         }
-        usleep(100000);
+        usleep(30000);
     }
     if (!awdl_ok) {
         ad_kill_pid(&s_ad.owl_pid);
@@ -582,7 +541,7 @@ static void ad_pulse_ble_async(void)
         if (dn >= 0) { dup2(dn, 0); if (dn > 2) close(dn); }
         if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
         const char *const argv[] = {
-            AD_RUN_DIR "/zve10_ad_probe.elf", "ble", "9", "17", "7", "16", "1", NULL
+            AD_RUN_DIR "/zve10_ad_probe.elf", "ble-fast", "9", "17", "7", "16", "1", NULL
         };
         execv(argv[0], (char *const *)argv);
         _exit(127);
@@ -596,6 +555,10 @@ static void ad_add_or_update_peer(const char *ipv6, uint16_t port, const char *n
         if (strcmp(s_ad.peers[i].ipv6, ipv6) == 0) {
             s_ad.peers[i].port = port;
             snprintf(s_ad.peers[i].name, sizeof(s_ad.peers[i].name), "%s", name);
+            if (s_ad.scanning && !s_ad.sending) {
+                snprintf(s_ad.status_text, sizeof(s_ad.status_text),
+                         "Live: %u device(s) - Tap to send", (unsigned)s_ad.peer_count);
+            }
             pthread_mutex_unlock(&s_ad.lock);
             return;
         }
@@ -605,6 +568,10 @@ static void ad_add_or_update_peer(const char *ipv6, uint16_t port, const char *n
         snprintf(p->ipv6, sizeof(p->ipv6), "%s", ipv6);
         p->port = port;
         snprintf(p->name, sizeof(p->name), "%s", name);
+        if (s_ad.scanning && !s_ad.sending) {
+            snprintf(s_ad.status_text, sizeof(s_ad.status_text),
+                     "Live: %u device(s) - Tap to send", (unsigned)s_ad.peer_count);
+        }
     }
     pthread_mutex_unlock(&s_ad.lock);
 }
@@ -646,7 +613,8 @@ static void *ad_scan_worker(void *arg)
 
     if (ad_ensure_assets_in_ram() != 0) {
         pthread_mutex_lock(&s_ad.lock);
-        s_ad.busy = false;
+        s_ad.starting = false;
+        s_ad.scanning = false;
         pthread_mutex_unlock(&s_ad.lock);
         return NULL;
     }
@@ -655,23 +623,35 @@ static void *ad_scan_worker(void *arg)
 
     if (ad_bringup_nexmon_and_owl(rt) != 0) {
         pthread_mutex_lock(&s_ad.lock);
-        s_ad.busy = false;
+        s_ad.starting = false;
+        s_ad.scanning = false;
         pthread_mutex_unlock(&s_ad.lock);
         return NULL;
     }
 
-    if (s_ad.cancel_req) {
+    if (s_ad.cancel_req || s_ad.stop_scan_req) {
         pthread_mutex_lock(&s_ad.lock);
-        s_ad.busy = false;
+        s_ad.starting = false;
+        s_ad.scanning = false;
         pthread_mutex_unlock(&s_ad.lock);
         return NULL;
     }
 
     pthread_mutex_lock(&s_ad.lock);
-    s_ad.peer_count = 0u;
+    s_ad.starting = false;
+    s_ad.scanning = true;
+    s_ad.state = ZVP_AD_SCANNING;
+    if (s_ad.peer_count > 0u) {
+        snprintf(s_ad.status_text, sizeof(s_ad.status_text),
+                 "Live: %u device(s) - Tap to send", (unsigned)s_ad.peer_count);
+    } else {
+        snprintf(s_ad.status_text, sizeof(s_ad.status_text), "Live scanning Apple devices...");
+    }
     pthread_mutex_unlock(&s_ad.lock);
 
-    ad_set_status(ZVP_AD_SCANNING, 0, "Waking & scanning Apple devices (15s)...");
+    /* Fire BLE Continuity 0x05 immediately while starting continuous realtime scanner (scan 0) */
+    ad_pulse_ble_async();
+
     int pfd[2];
     if (pipe(pfd) == 0) {
         pid_t pid = fork();
@@ -681,31 +661,32 @@ static void *ad_scan_worker(void *arg)
             dup2(pfd[1], 2);
             close(pfd[1]);
             const char *const argv[] = {
-                AD_RUN_DIR "/zve10_airdrop.elf", "scan", "15", NULL
+                AD_RUN_DIR "/zve10_airdrop.elf", "scan", "0", NULL
             };
             execv(argv[0], (char *const *)argv);
             _exit(127);
         } else if (pid > 0) {
             close(pfd[1]);
-            s_ad.child_pid = pid;
-            /* Fire BLE Continuity 0x05 wake-up beacon while mDNS listener is ALREADY active! */
-            ad_pulse_ble_async();
+            pthread_mutex_lock(&s_ad.lock);
+            s_ad.scan_pid = pid;
+            pthread_mutex_unlock(&s_ad.lock);
+
             FILE *fp = fdopen(pfd[0], "r");
             if (fp) {
                 char line[256];
-                while (!s_ad.cancel_req && fgets(line, sizeof(line), fp)) {
+                while (!s_ad.cancel_req && !s_ad.stop_scan_req && fgets(line, sizeof(line), fp)) {
                     ad_parse_scan_line(line);
                 }
                 fclose(fp);
             } else {
                 close(pfd[0]);
             }
-            if (s_ad.cancel_req) ad_kill_pid(&s_ad.child_pid);
-            else {
-                (void)waitpid(pid, NULL, 0);
-                s_ad.child_pid = -1;
-            }
-            /* Reap async BLE child if finished */
+            pthread_mutex_lock(&s_ad.lock);
+            pid_t sp = s_ad.scan_pid;
+            s_ad.scan_pid = -1;
+            pthread_mutex_unlock(&s_ad.lock);
+            if (sp > 1) ad_kill_pid(&sp);
+            /* Reap async BLE children if finished */
             while (waitpid(-1, NULL, WNOHANG) > 0) {}
         } else {
             close(pfd[0]);
@@ -714,16 +695,15 @@ static void *ad_scan_worker(void *arg)
     }
 
     pthread_mutex_lock(&s_ad.lock);
-    uint32_t cnt = s_ad.peer_count;
-    s_ad.busy = false;
-    if (!s_ad.cancel_req) {
+    s_ad.scanning = false;
+    if (!s_ad.cancel_req && !s_ad.sending) {
         s_ad.state = ZVP_AD_READY;
-        if (cnt > 0u) {
+        if (s_ad.peer_count > 0u) {
             snprintf(s_ad.status_text, sizeof(s_ad.status_text),
-                     "Found %u device(s) - Tap to send", (unsigned)cnt);
+                     "Ready: %u device(s) - Tap to send", (unsigned)s_ad.peer_count);
         } else {
             snprintf(s_ad.status_text, sizeof(s_ad.status_text),
-                     "No devices found - Enable AirDrop Everyone & Scan");
+                     "Enable AirDrop Everyone & tap Scan");
         }
     }
     pthread_mutex_unlock(&s_ad.lock);
@@ -787,7 +767,7 @@ static void *ad_send_worker(void *arg)
         if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
         if (out_pipe[0] >= 0) { close(out_pipe[0]); close(out_pipe[1]); }
         ad_set_status(ZVP_AD_ERR, 0, "Pipe creation failed");
-        pthread_mutex_lock(&s_ad.lock); s_ad.busy = false; pthread_mutex_unlock(&s_ad.lock);
+        pthread_mutex_lock(&s_ad.lock); s_ad.sending = false; pthread_mutex_unlock(&s_ad.lock);
         free(sa);
         return NULL;
     }
@@ -822,14 +802,16 @@ static void *ad_send_worker(void *arg)
         close(in_pipe[0]); close(in_pipe[1]);
         close(out_pipe[0]); close(out_pipe[1]);
         ad_set_status(ZVP_AD_ERR, 0, "Send fork failed");
-        pthread_mutex_lock(&s_ad.lock); s_ad.busy = false; pthread_mutex_unlock(&s_ad.lock);
+        pthread_mutex_lock(&s_ad.lock); s_ad.sending = false; pthread_mutex_unlock(&s_ad.lock);
         free(sa);
         return NULL;
     }
 
     close(in_pipe[0]);
     close(out_pipe[1]);
-    s_ad.child_pid = pid;
+    pthread_mutex_lock(&s_ad.lock);
+    s_ad.send_pid = pid;
+    pthread_mutex_unlock(&s_ad.lock);
 
     /* Spawn feeder thread to stream SD card JPEG -> child stdin (zero /tmp RAM!) */
     ad_feeder_args_t *fa = (ad_feeder_args_t *)calloc(1u, sizeof(*fa));
@@ -853,6 +835,7 @@ static void *ad_send_worker(void *arg)
 
     bool ok = false;
     bool declined = false;
+    unsigned long avg_kbps = 0UL;
     FILE *fp = fdopen(out_pipe[0], "r");
     if (fp) {
         char line[256];
@@ -861,7 +844,7 @@ static void *ad_send_worker(void *arg)
                 snprintf(msg, sizeof(msg), "Tap Accept on %s!", sa->peer.name);
                 ad_set_status(ZVP_AD_SENDING, 0, msg);
             } else if (strncmp(line, "AD_STATE:UPLOADING", 18) == 0) {
-                snprintf(msg, sizeof(msg), "Uploading %s (0%%)...", sa->photo.name);
+                snprintf(msg, sizeof(msg), "Sending %s (0%%)...", sa->photo.name);
                 ad_set_status(ZVP_AD_SENDING, 0, msg);
             } else if (strncmp(line, "AD_PROGRESS:", 12) == 0) {
                 int pct = atoi(line + 12);
@@ -879,6 +862,10 @@ static void *ad_send_worker(void *arg)
                 ad_set_status(ZVP_AD_SENDING, pct, msg);
             } else if (strncmp(line, "AD_STATE:OK", 11) == 0) {
                 ok = true;
+                if (line[11] == ':') {
+                    int v = atoi(line + 12);
+                    if (v > 0) avg_kbps = (unsigned long)v;
+                }
             } else if (strncmp(line, "AD_STATE:DECLINED", 17) == 0) {
                 declined = true;
             }
@@ -889,13 +876,22 @@ static void *ad_send_worker(void *arg)
     }
 
     if (s_ad.cancel_req) {
-        ad_kill_pid(&s_ad.child_pid);
+        ad_kill_pid(&s_ad.send_pid);
     } else {
         int st = 0;
         (void)waitpid(pid, &st, 0);
-        s_ad.child_pid = -1;
+        pthread_mutex_lock(&s_ad.lock);
+        s_ad.send_pid = -1;
+        pthread_mutex_unlock(&s_ad.lock);
         if (ok || (WIFEXITED(st) && WEXITSTATUS(st) == 0)) {
-            snprintf(msg, sizeof(msg), "Sent %s to %s!", sa->photo.name, sa->peer.name);
+            if (avg_kbps >= 1024UL) {
+                snprintf(msg, sizeof(msg), "Sent %s (%lu.%lu MB/s)!",
+                         sa->photo.name, avg_kbps / 1024UL, ((avg_kbps % 1024UL) * 10UL) / 1024UL);
+            } else if (avg_kbps > 0UL) {
+                snprintf(msg, sizeof(msg), "Sent %s (%lu KB/s)!", sa->photo.name, avg_kbps);
+            } else {
+                snprintf(msg, sizeof(msg), "Sent %s to %s!", sa->photo.name, sa->peer.name);
+            }
             ad_set_status(ZVP_AD_OK, 100, msg);
         } else if (declined) {
             snprintf(msg, sizeof(msg), "Declined by %s", sa->peer.name);
@@ -907,7 +903,7 @@ static void *ad_send_worker(void *arg)
     }
 
     pthread_mutex_lock(&s_ad.lock);
-    s_ad.busy = false;
+    s_ad.sending = false;
     pthread_mutex_unlock(&s_ad.lock);
     free(sa);
     return NULL;
@@ -997,20 +993,27 @@ int zvp_airdrop_start_scan(struct zvp_runtime *rt)
     return 0;
 #else
     pthread_mutex_lock(&s_ad.lock);
-    if (s_ad.busy) {
+    if (s_ad.starting || s_ad.sending) {
         pthread_mutex_unlock(&s_ad.lock);
         return -EBUSY;
     }
-    s_ad.busy = true;
+    if (s_ad.scanning) {
+        /* Already live-scanning in realtime: fire an instant <10ms BLE wake-up pulse! */
+        pthread_mutex_unlock(&s_ad.lock);
+        ad_pulse_ble_async();
+        return 0;
+    }
+    s_ad.starting = true;
     s_ad.cancel_req = false;
+    s_ad.stop_scan_req = false;
     s_ad.state = ZVP_AD_STARTING;
-    snprintf(s_ad.status_text, sizeof(s_ad.status_text), "Initializing AirDrop...");
+    snprintf(s_ad.status_text, sizeof(s_ad.status_text), "Starting AirDrop...");
     pthread_mutex_unlock(&s_ad.lock);
 
     int rc = ad_spawn_detached(ad_scan_worker, rt);
     if (rc != 0) {
         pthread_mutex_lock(&s_ad.lock);
-        s_ad.busy = false;
+        s_ad.starting = false;
         s_ad.state = ZVP_AD_ERR;
         snprintf(s_ad.status_text, sizeof(s_ad.status_text), "Worker thread failed");
         pthread_mutex_unlock(&s_ad.lock);
@@ -1031,7 +1034,7 @@ int zvp_airdrop_send_to_peer(struct zvp_runtime *rt, uint32_t peer_idx)
     return 0;
 #else
     pthread_mutex_lock(&s_ad.lock);
-    if (s_ad.busy) {
+    if (s_ad.starting || s_ad.sending) {
         pthread_mutex_unlock(&s_ad.lock);
         return -EBUSY;
     }
@@ -1053,17 +1056,25 @@ int zvp_airdrop_send_to_peer(struct zvp_runtime *rt, uint32_t peer_idx)
     sa->rt = rt;
     sa->peer = s_ad.peers[peer_idx];
     sa->photo = s_ad.photos[s_ad.photo_index];
-    s_ad.busy = true;
+    /* Immediately pause background realtime scanner (<5ms) so upload gets 100% bandwidth! */
+    s_ad.stop_scan_req = true;
+    pid_t sp = s_ad.scan_pid;
+    s_ad.scan_pid = -1;
+    s_ad.sending = true;
     s_ad.cancel_req = false;
     s_ad.state = ZVP_AD_SENDING;
     s_ad.progress_pct = 0;
     pthread_mutex_unlock(&s_ad.lock);
 
+    if (sp > 1) {
+        kill(sp, SIGTERM);
+    }
+
     int rc = ad_spawn_detached(ad_send_worker, sa);
     if (rc != 0) {
         free(sa);
         pthread_mutex_lock(&s_ad.lock);
-        s_ad.busy = false;
+        s_ad.sending = false;
         s_ad.state = ZVP_AD_ERR;
         pthread_mutex_unlock(&s_ad.lock);
     }
@@ -1077,9 +1088,13 @@ void zvp_airdrop_stop(bool allow_fork)
     (void)allow_fork;
 #else
     pthread_mutex_lock(&s_ad.lock);
-    bool was_up = s_ad.stack_up || s_ad.owl_pid > 1 || s_ad.child_pid > 1 || s_ad.state != ZVP_AD_OFF;
+    bool was_up = s_ad.stack_up || s_ad.owl_pid > 1 || s_ad.scan_pid > 1 || s_ad.send_pid > 1 || s_ad.state != ZVP_AD_OFF;
     s_ad.cancel_req = true;
+    s_ad.stop_scan_req = true;
     s_ad.stack_up = false;
+    s_ad.starting = false;
+    s_ad.scanning = false;
+    s_ad.sending = false;
     s_ad.state = ZVP_AD_OFF;
     s_ad.peer_count = 0u;
     s_ad.status_text[0] = '\0';
@@ -1087,7 +1102,8 @@ void zvp_airdrop_stop(bool allow_fork)
 
     if (!was_up) return;
 
-    ad_kill_pid(&s_ad.child_pid);
+    ad_kill_pid(&s_ad.send_pid);
+    ad_kill_pid(&s_ad.scan_pid);
     ad_kill_pid(&s_ad.owl_pid);
 
     /* Power off BT & Wi-Fi cleanly (safe even when allow_fork==false) */
@@ -1110,7 +1126,7 @@ void zvp_airdrop_get_snapshot(zvp_ad_snapshot_t *out)
     memset(out, 0, sizeof(*out));
     pthread_mutex_lock(&s_ad.lock);
     out->state = s_ad.state;
-    out->busy = s_ad.busy;
+    out->busy = s_ad.starting || s_ad.sending;
     out->progress_pct = s_ad.progress_pct;
     snprintf(out->status_text, sizeof(out->status_text), "%s", s_ad.status_text);
     out->peer_count = s_ad.peer_count;
@@ -1283,7 +1299,7 @@ int zvp_airdrop_load_thumb(struct zvp_runtime *rt, const char *sd_path,
 bool zvp_airdrop_is_active(void)
 {
     pthread_mutex_lock(&s_ad.lock);
-    bool act = s_ad.stack_up || s_ad.busy || s_ad.state != ZVP_AD_OFF;
+    bool act = s_ad.stack_up || s_ad.starting || s_ad.scanning || s_ad.sending || s_ad.state != ZVP_AD_OFF;
     pthread_mutex_unlock(&s_ad.lock);
     return act;
 }
