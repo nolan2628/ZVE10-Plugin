@@ -2,6 +2,10 @@
 #include "zvp_airdrop.h"
 #include "zvp_runtime.h"
 #include "hal/zvp_hal.h"
+#ifdef LV_USE_TJPGD
+#undef LV_USE_TJPGD
+#endif
+#define LV_USE_TJPGD 1
 #include "tjpgd.h"
 
 #if ZVP_FEAT_FILE_SHARE
