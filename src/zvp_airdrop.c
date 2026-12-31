@@ -866,7 +866,8 @@ static void *ad_send_worker(void *arg)
             } else if (strncmp(line, "AD_PROGRESS:", 12) == 0) {
                 int pct = atoi(line + 12);
                 const char *colon = strchr(line + 12, ':');
-                unsigned long kbps = colon ? strtoul(colon + 1, NULL, 10) : 0UL;
+                int kbps_i = colon ? atoi(colon + 1) : 0;
+                unsigned long kbps = (kbps_i > 0) ? (unsigned long)kbps_i : 0UL;
                 if (kbps >= 1024UL) {
                     snprintf(msg, sizeof(msg), "Sending %d%% (%lu.%lu MB/s)...",
                              pct, kbps / 1024UL, ((kbps % 1024UL) * 10UL) / 1024UL);
