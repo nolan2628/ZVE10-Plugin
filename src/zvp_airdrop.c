@@ -33,6 +33,7 @@ typedef int (*fn_ad_pt_detach_t)(pthread_t);
 typedef int (*fn_ad_pt_attr_init_t)(pthread_attr_t *);
 typedef int (*fn_ad_pt_attr_setstack_t)(pthread_attr_t *, size_t);
 typedef int (*fn_ad_pt_attr_destroy_t)(pthread_attr_t *);
+typedef int (*fn_ad_pt_sigmask_t)(int, const sigset_t *, sigset_t *);
 typedef int (*fn_ad_ioctl_t)(int, unsigned long, ...);
 typedef int (*fn_ad_upm_gen_id_t)(uint32_t owner_id, uint32_t *out_id);
 typedef int (*fn_ad_upm_rel_id_t)(uint32_t id);
@@ -816,14 +817,19 @@ typedef struct ad_feeder_args {
 
 static void *ad_sd_feeder_worker(void *arg)
 {
+    ad_feeder_args_t *fa = (ad_feeder_args_t *)arg;
     /* A declined/cancelled upload closes the child's stdin. Do not let a
      * pipe write terminate the camera's im.elf with SIGPIPE. This mask belongs
      * only to the short-lived feeder thread and disappears when it exits. */
     sigset_t blocked;
     sigemptyset(&blocked);
     sigaddset(&blocked, SIGPIPE);
-    (void)pthread_sigmask(SIG_BLOCK, &blocked, NULL);
-    ad_feeder_args_t *fa = (ad_feeder_args_t *)arg;
+    fn_ad_pt_sigmask_t fn_mask = (fn_ad_pt_sigmask_t)dlsym(RTLD_DEFAULT, "pthread_sigmask");
+    if (!fn_mask || fn_mask(SIG_BLOCK, &blocked, NULL) != 0) {
+        close(fa->pipe_wfd);
+        free(fa);
+        return NULL;
+    }
     int fh = -1;
     if (fa->rt && fa->rt->share.ops.open_ro && fa->rt->share.ops.read_ro && fa->rt->share.ops.close_ro &&
         fa->rt->share.ops.open_ro(fa->sd_path, &fh) == 0 && fh >= 0) {
@@ -1306,8 +1312,7 @@ static void *ad_stop_worker(void *arg)
     if ((uintptr_t)arg != 0u) {
         /* Shutdown paths explicitly forbid fork. Leave driver/power teardown
          * to the system instead of starting module helpers during shutdown. */
-        pthread_mutex_unlock(&s_stack_lock);
-        return NULL;
+        goto stopped;
     }
     (void)ad_gpio_set(9u, 17u, 17u);
     (void)ad_gpio_set(7u, 16u, 17u);
@@ -1322,6 +1327,7 @@ static void *ad_stop_worker(void *arg)
         zvp_logf("[airdrop] stop: preserving Wi-Fi power after unload rc=%d", rc);
     }
     ad_upm_release((uintptr_t)arg != 0u);
+stopped:
     pthread_mutex_unlock(&s_stack_lock);
     pthread_mutex_lock(&s_ad.lock);
     s_ad.stack_up = false;
@@ -1541,7 +1547,7 @@ int zvp_airdrop_load_thumb(struct zvp_runtime *rt, const char *sd_path,
 bool zvp_airdrop_is_active(void)
 {
     pthread_mutex_lock(&s_ad.lock);
-    bool act = s_ad.stack_up || s_ad.starting || s_ad.scanning || s_ad.sending || s_ad.state != ZVP_AD_OFF;
+    bool act = s_ad.stack_up || s_ad.stopping || s_ad.starting || s_ad.scanning || s_ad.sending || s_ad.state != ZVP_AD_OFF;
     pthread_mutex_unlock(&s_ad.lock);
     return act;
 }
