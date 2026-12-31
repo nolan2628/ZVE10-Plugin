@@ -1,4 +1,7 @@
 #include "zvp_runtime.h"
+#if ZVP_FEAT_FILE_SHARE
+#include "zvp_airdrop.h"
+#endif
 
 #if ZVP_FEAT_ZOOM_LEVER
 static void record_dial_frame(zvp_runtime_t *rt)
@@ -187,6 +190,16 @@ void zvp_lvgl_port_render(zvp_lvgl_port_t *port)
     if (!port || !port->initialized) {
         return;
     }
+#if ZVP_FEAT_FILE_SHARE
+    {
+        static uint32_t s_ad_sync_last = 0u;
+        uint32_t now = (uint32_t)zvp_monotonic_ms();
+        if (now - s_ad_sync_last >= 1000u) {
+            s_ad_sync_last = now;
+            zvp_airdrop_poll_sd_sync();
+        }
+    }
+#endif
     lv_timer_handler();
 }
 

@@ -482,6 +482,7 @@ if(NOT ZVP_BUILD_HOST_TESTS)
             src/zvp_share_tls.c
             src/zvp_share_ftp.c
             src/zvp_share_plat.c
+            src/zvp_airdrop.c
             src/ui/page_share.c
         )
     endif()
