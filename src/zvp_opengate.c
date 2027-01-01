@@ -91,7 +91,47 @@ static const zvp_opengate_site_t k_opengate_sites[ZVP_OPENGATE_SITE_COUNT] = {
     { 0x03E8AB8Cu, 2u, ZVP_OPENGATE_GRP_SPS_SAR32, { 0x03u, 0x00u }, { 0x20u, 0x00u } },
     { 0x03E8ABEEu, 2u, ZVP_OPENGATE_GRP_SPS_SAR32, { 0x01u, 0x04u }, { 0xFFu, 0x1Bu } },
     { 0x03E8ABF0u, 2u, ZVP_OPENGATE_GRP_SPS_SAR32, { 0x03u, 0x00u }, { 0x20u, 0x00u } },
+
+    /* 26..31: SEL_7c0 (0x639287C0, r0==4 50/60p) -> 0x44 (Mode 10) */
+    { 0x039287DEu, 2u, ZVP_OPENGATE_GRP_MODE10_5060, { 0x8Au, 0x20u }, { 0x44u, 0x20u } },
+    { 0x039287E0u, 2u, ZVP_OPENGATE_GRP_MODE10_5060, { 0x46u, 0x20u }, { 0x44u, 0x20u } },
+    { 0x039287F2u, 2u, ZVP_OPENGATE_GRP_MODE10_5060, { 0x8Bu, 0x20u }, { 0x44u, 0x20u } },
+    { 0x039287F4u, 2u, ZVP_OPENGATE_GRP_MODE10_5060, { 0x46u, 0x20u }, { 0x44u, 0x20u } },
+    { 0x03928834u, 2u, ZVP_OPENGATE_GRP_MODE10_5060, { 0x46u, 0x20u }, { 0x44u, 0x20u } },
+    { 0x0392883Cu, 2u, ZVP_OPENGATE_GRP_MODE10_5060, { 0x46u, 0x20u }, { 0x44u, 0x20u } },
+
+    /* 32..35: config_start_param_avc HD rows 10/11 (59.94p / 50p) +0x56..+0x59 -> SAR 27:32 */
+    { 0x03E8AA5Eu, 2u, ZVP_OPENGATE_GRP_SPS_SAR32_5060, { 0x01u, 0x04u }, { 0xFFu, 0x1Bu } },
+    { 0x03E8AA60u, 2u, ZVP_OPENGATE_GRP_SPS_SAR32_5060, { 0x03u, 0x00u }, { 0x20u, 0x00u } },
+    { 0x03E8AAC2u, 2u, ZVP_OPENGATE_GRP_SPS_SAR32_5060, { 0x01u, 0x04u }, { 0xFFu, 0x1Bu } },
+    { 0x03E8AAC4u, 2u, ZVP_OPENGATE_GRP_SPS_SAR32_5060, { 0x03u, 0x00u }, { 0x20u, 0x00u } },
+
+    /* 36..39: PAL Mode 10 row[10] @ 0x03E78B98 H1/clk1/H2/clk2 -> H=520 (0x0208), clk=0x148101 (~50p) */
+    { 0x03E78B98u, 4u, ZVP_OPENGATE_GRP_TIMING50P,
+      { 0x6Bu, 0x02u, 0x00u, 0x00u }, { 0x08u, 0x02u, 0x00u, 0x00u } },
+    { 0x03E78BA0u, 4u, ZVP_OPENGATE_GRP_TIMING50P,
+      { 0x01u, 0x1Fu, 0x0Bu, 0x00u }, { 0x01u, 0x81u, 0x14u, 0x00u } },
+    { 0x03E78BA4u, 4u, ZVP_OPENGATE_GRP_TIMING50P,
+      { 0x6Bu, 0x02u, 0x00u, 0x00u }, { 0x08u, 0x02u, 0x00u, 0x00u } },
+    { 0x03E78BACu, 4u, ZVP_OPENGATE_GRP_TIMING50P,
+      { 0x01u, 0x1Fu, 0x0Bu, 0x00u }, { 0x01u, 0x81u, 0x14u, 0x00u } },
+
+    /* 40..41: NTSC Mode 10 row[10] @ 0x03E78970 H1/H2 -> H=445 (0x01BD), clk=0x116101 沿用原厂 (~59.97p) */
+    { 0x03E78970u, 4u, ZVP_OPENGATE_GRP_TIMING60P,
+      { 0x6Bu, 0x02u, 0x00u, 0x00u }, { 0xBDu, 0x01u, 0x00u, 0x00u } },
+    { 0x03E7897Cu, 4u, ZVP_OPENGATE_GRP_TIMING60P,
+      { 0x6Bu, 0x02u, 0x00u, 0x00u }, { 0xBDu, 0x01u, 0x00u, 0x00u } },
+
+    /* 42: T4[10]+0x08 @ 0x03E786B4 readout mult 1 -> 2 (50/60p) */
+    { 0x03E786B4u, 4u, ZVP_OPENGATE_GRP_T4_MULT2_5060,
+      { 0x01u, 0x00u, 0x01u, 0x00u }, { 0x01u, 0x00u, 0x02u, 0x00u } },
 };
+
+/* Mode 10 50p / 60p 复用的 Timing V1/V2 变体字节 (sites 13..16):
+ *   - 50p PAL  V=1385 (0x0569), H=520, clk=0x148101 => 520 * 1385 = 720,200 (~49.99fps)
+ *   - 60p NTSC V=1349 (0x0545), H=445, clk=0x116101 => 445 * 1349 = 600,305 (~59.97fps) */
+static const uint8_t k_og_v_50p[4] = { 0x69u, 0x05u, 0x00u, 0x00u };
+static const uint8_t k_og_v_60p[4] = { 0x45u, 0x05u, 0x00u, 0x00u };
 
 /* libmpr.so :: mp4_tkhd_payload_serializer (0x0085D39C) 原厂前 8 字节序言 */
 static const uint8_t k_orig_tkhd_ser[8] = {
@@ -163,7 +203,9 @@ static bool opengate_is_valid_mode(zvp_opengate_mode_t mode)
 {
     return mode == ZVP_OPENGATE_MODE_OFF ||
            mode == ZVP_OPENGATE_MODE_OG32_24P ||
-           mode == ZVP_OPENGATE_MODE_OG32_30P;
+           mode == ZVP_OPENGATE_MODE_OG32_30P ||
+           mode == ZVP_OPENGATE_MODE_OG32_50P ||
+           mode == ZVP_OPENGATE_MODE_OG32_60P;
 }
 
 static bool opengate_group_active(zvp_opengate_group_t grp, zvp_opengate_mode_t mode)
@@ -180,6 +222,20 @@ static bool opengate_group_active(zvp_opengate_group_t grp, zvp_opengate_mode_t 
                grp == ZVP_OPENGATE_GRP_SYNCRC32 ||
                grp == ZVP_OPENGATE_GRP_LCD_DESQ ||
                grp == ZVP_OPENGATE_GRP_SPS_SAR32;
+    case ZVP_OPENGATE_MODE_OG32_50P:
+        return grp == ZVP_OPENGATE_GRP_MODE10_5060 ||
+               grp == ZVP_OPENGATE_GRP_SYNCRC32 ||
+               grp == ZVP_OPENGATE_GRP_LCD_DESQ ||
+               grp == ZVP_OPENGATE_GRP_SPS_SAR32_5060 ||
+               grp == ZVP_OPENGATE_GRP_TIMING50P ||
+               grp == ZVP_OPENGATE_GRP_T4_MULT2_5060;
+    case ZVP_OPENGATE_MODE_OG32_60P:
+        return grp == ZVP_OPENGATE_GRP_MODE10_5060 ||
+               grp == ZVP_OPENGATE_GRP_SYNCRC32 ||
+               grp == ZVP_OPENGATE_GRP_LCD_DESQ ||
+               grp == ZVP_OPENGATE_GRP_SPS_SAR32_5060 ||
+               grp == ZVP_OPENGATE_GRP_TIMING60P ||
+               grp == ZVP_OPENGATE_GRP_T4_MULT2_5060;
     case ZVP_OPENGATE_MODE_OFF:
     default:
         return false;
@@ -187,9 +243,38 @@ static bool opengate_group_active(zvp_opengate_group_t grp, zvp_opengate_mode_t 
 }
 
 static const uint8_t *opengate_want_bytes(const zvp_opengate_site_t *s,
+                                          uint32_t idx,
                                           zvp_opengate_mode_t mode)
 {
+    /* Sites 13..14: NTSC row[10] V1/V2; Sites 15..16: PAL row[10] V1/V2 */
+    if (idx == 13u || idx == 14u) {
+        if (mode == ZVP_OPENGATE_MODE_OG32_24P) return s->patched;
+        if (mode == ZVP_OPENGATE_MODE_OG32_60P) return k_og_v_60p;
+        return s->stock;
+    }
+    if (idx == 15u || idx == 16u) {
+        if (mode == ZVP_OPENGATE_MODE_OG32_24P) return s->patched;
+        if (mode == ZVP_OPENGATE_MODE_OG32_50P) return k_og_v_50p;
+        return s->stock;
+    }
     return opengate_group_active((zvp_opengate_group_t)s->group, mode) ? s->patched : s->stock;
+}
+
+static bool opengate_site_bytes_valid(const zvp_opengate_site_t *s,
+                                      uint32_t idx,
+                                      const uint8_t *buf)
+{
+    if (memcmp(buf, s->stock, s->len) == 0 ||
+        memcmp(buf, s->patched, s->len) == 0) {
+        return true;
+    }
+    if ((idx == 13u || idx == 14u) && s->len == 4u) {
+        return memcmp(buf, k_og_v_60p, 4u) == 0;
+    }
+    if ((idx == 15u || idx == 16u) && s->len == 4u) {
+        return memcmp(buf, k_og_v_50p, 4u) == 0;
+    }
+    return false;
 }
 
 static bool verify_oril_header(const zvp_opengate_ctx_t *ctx)
@@ -227,8 +312,7 @@ static int preflight_sites(const zvp_opengate_ctx_t *ctx, int32_t *out_bad_idx)
             }
             return -1;
         }
-        if (memcmp(buf, s->stock, s->len) != 0 &&
-            memcmp(buf, s->patched, s->len) != 0) {
+        if (!opengate_site_bytes_valid(s, i, buf)) {
             if (out_bad_idx) {
                 *out_bad_idx = (int32_t)i;
             }
@@ -280,7 +364,10 @@ bool zvp_opengate_should_rewrite_tkhd_dar(zvp_opengate_mode_t mode,
     if (bypassed) {
         return false;
     }
-    if (mode != ZVP_OPENGATE_MODE_OG32_24P && mode != ZVP_OPENGATE_MODE_OG32_30P) {
+    if (mode != ZVP_OPENGATE_MODE_OG32_24P &&
+        mode != ZVP_OPENGATE_MODE_OG32_30P &&
+        mode != ZVP_OPENGATE_MODE_OG32_50P &&
+        mode != ZVP_OPENGATE_MODE_OG32_60P) {
         return false;
     }
     if (ver != 0u && ver != 1u) {
@@ -490,7 +577,7 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
     uint32_t written = 0u;
     for (uint32_t i = 0u; i < ZVP_OPENGATE_SITE_COUNT; i++) {
         const zvp_opengate_site_t *s = &k_opengate_sites[i];
-        const uint8_t *want = opengate_want_bytes(s, mode);
+        const uint8_t *want = opengate_want_bytes(s, i, mode);
         bool changed = false;
         if (write_and_verify_site(ctx, s, want, &changed) != 0) {
             bool rollback_ok = true;
@@ -531,6 +618,14 @@ int zvp_opengate_set_mode(zvp_opengate_ctx_t *ctx, zvp_opengate_mode_t mode)
     } else if (mode == ZVP_OPENGATE_MODE_OG32_30P) {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),
                  ZVP_TR("OpenGate 3:2 25/30p 已启用 (改写 %u 位点)", "OpenGate 3:2 25/30p ON (%u sites)", "Bật OpenGate 3:2 25/30p (%u vị trí)", "OpenGate 3:2 25/30p 有効 (%u箇所)", "เปิด OpenGate 3:2 25/30p (%u จุด)", "OpenGate 3:2 25/30p ON (%u titik)", "OpenGate 3:2 25/30p 已啟用 (改寫 %u 位點)"),
+                 (unsigned)written);
+    } else if (mode == ZVP_OPENGATE_MODE_OG32_50P) {
+        snprintf(ctx->status_msg, sizeof(ctx->status_msg),
+                 ZVP_TR("OpenGate 3:2 50p 已启用 (%u 位点)", "OpenGate 3:2 50p ON (%u sites)", "Bat OpenGate 3:2 50p (%u vi tri)", "OpenGate 3:2 50p 有効 (%u箇所)", "เปิด OpenGate 3:2 50p (%u จุด)", "OpenGate 3:2 50p ON (%u titik)", "OpenGate 3:2 50p 已啟用 (%u 位點)"),
+                 (unsigned)written);
+    } else if (mode == ZVP_OPENGATE_MODE_OG32_60P) {
+        snprintf(ctx->status_msg, sizeof(ctx->status_msg),
+                 ZVP_TR("OpenGate 3:2 60p 已启用 (%u 位点)", "OpenGate 3:2 60p ON (%u sites)", "Bat OpenGate 3:2 60p (%u vi tri)", "OpenGate 3:2 60p 有効 (%u箇所)", "เปิด OpenGate 3:2 60p (%u จุด)", "OpenGate 3:2 60p ON (%u titik)", "OpenGate 3:2 60p 已啟用 (%u 位點)"),
                  (unsigned)written);
     } else {
         snprintf(ctx->status_msg, sizeof(ctx->status_msg),

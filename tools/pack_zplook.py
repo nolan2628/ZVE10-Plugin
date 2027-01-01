@@ -309,6 +309,7 @@ def write_builtins_header(
     legacy_v1_bytes: bytes | None = None,
     legacy_v2_bytes: bytes | None = None,
     fuji_slog3_bytes: bytes | None = None,
+    arri_logc_bytes: bytes | None = None,
 ) -> None:
     if out_h is None:
         raise ValueError("out_h 不能为空")
@@ -332,6 +333,8 @@ def write_builtins_header(
         parts.extend(["", format_c_array("g_zvp_zplook_legacy_v2_blob", legacy_v2_bytes)])
     if fuji_slog3_bytes is not None:
         parts.extend(["", format_c_array("g_zvp_zplook_fuji_slog3_blob", fuji_slog3_bytes)])
+    if arri_logc_bytes is not None:
+        parts.extend(["", format_c_array("g_zvp_zplook_arri_logc_blob", arri_logc_bytes)])
     parts.extend(["", "#endif /* ZVP_ZPLOOK_BUILTINS_H */", ""])
     out_h.parent.mkdir(parents=True, exist_ok=True)
     out_h.write_text("\n".join(parts), encoding="utf-8", newline="\n")
@@ -363,6 +366,7 @@ def main() -> int:
     p_hdr.add_argument("--legacy-v1", type=Path, default=None)
     p_hdr.add_argument("--legacy-v2", type=Path, default=None)
     p_hdr.add_argument("--fuji-slog3", type=Path, default=None)
+    p_hdr.add_argument("--arri-logc", type=Path, default=None)
     p_hdr.add_argument("--out", type=Path, required=True)
 
     args = parser.parse_args()
@@ -391,6 +395,7 @@ def main() -> int:
         v1_bytes = args.legacy_v1.read_bytes() if args.legacy_v1 else None
         v2_bytes = args.legacy_v2.read_bytes() if args.legacy_v2 else None
         fs_bytes = args.fuji_slog3.read_bytes() if args.fuji_slog3 else None
+        al_bytes = args.arri_logc.read_bytes() if args.arri_logc else None
         write_builtins_header(
             d_bytes,
             f_bytes,
@@ -399,12 +404,14 @@ def main() -> int:
             legacy_v1_bytes=v1_bytes,
             legacy_v2_bytes=v2_bytes,
             fuji_slog3_bytes=fs_bytes,
+            arri_logc_bytes=al_bytes,
         )
         print(
             f"OK generated C builtins header: {args.out} "
             f"(def={len(d_bytes)}B, legacy_v2={len(v2_bytes) if v2_bytes else 0}B, "
             f"legacy_v1={len(v1_bytes) if v1_bytes else 0}B, "
             f"fuji_slog3={len(fs_bytes) if fs_bytes else 0}B, "
+            f"arri_logc={len(al_bytes) if al_bytes else 0}B, "
             f"fuji12={len(f_bytes) if f_bytes else 0}B, arri10={len(a_bytes) if a_bytes else 0}B)"
         )
         return 0

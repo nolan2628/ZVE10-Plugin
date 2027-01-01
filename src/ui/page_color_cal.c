@@ -10,12 +10,14 @@
 #endif
 
 typedef enum {
-    ZVP_DISP_MODE_BENTO = 0,
+    ZVP_DISP_MODE_LIST = 0,
 #if ZVP_FEAT_COLOR_CAL
+    ZVP_DISP_MODE_CAL_SUB,
     ZVP_DISP_MODE_CAL_LIVE,
     ZVP_DISP_MODE_MON_PICKER,
 #endif
 #if ZVP_FEAT_ASPECT
+    ZVP_DISP_MODE_ASPECT_SUB,
     ZVP_DISP_MODE_ASPECT_LIVE,
 #endif
 #if ZVP_FEAT_POSE_GUIDE
@@ -23,41 +25,41 @@ typedef enum {
 #endif
 } zvp_disp_mode_t;
 
+typedef enum {
+#if ZVP_FEAT_COLOR_CAL
+    ZVP_DISP_ROW_CAL = 0,
+    ZVP_DISP_ROW_MON,
+#endif
+#if ZVP_FEAT_ASPECT
+    ZVP_DISP_ROW_ASPECT,
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+    ZVP_DISP_ROW_POSE,
+#endif
+#if ZVP_FEAT_PALETTE
+    ZVP_DISP_ROW_PALETTE,
+#endif
+#if ZVP_FEAT_PB_FOCUS
+    ZVP_DISP_ROW_PBFOCUS,
+#endif
+    ZVP_DISP_ROW_COUNT
+} zvp_disp_row_id_t;
+
 typedef struct zvp_disp_ui_ctx {
     zvp_disp_mode_t mode;
 
-    /* Display Bento 首页（动态排版容器与导航表） */
-    lv_obj_t *bento_box;
-    lv_obj_t *top_cards[3];
-    int       top_cnt;
-    lv_obj_t *bot_cards[3];
-    int       bot_cnt;
+    /* Display 统一主列表 */
+    lv_obj_t        *list;
+    zvp_ui_v2_row_t  rows[ZVP_DISP_ROW_COUNT];
 
 #if ZVP_FEAT_COLOR_CAL
-    lv_obj_t *card_cal;
-    lv_obj_t *btn_cal_badge;
-    lv_obj_t *lbl_cal_badge;
-    lv_obj_t *lbl_cal_desc;
-#endif
-
-#if ZVP_FEAT_ASPECT
-    lv_obj_t *card_aspect;
-    lv_obj_t *btn_aspect_badge;
-    lv_obj_t *lbl_aspect_badge;
-    lv_obj_t *lbl_aspect_desc;
-#endif
-
-#if ZVP_FEAT_POSE_GUIDE
-    lv_obj_t *card_pose;
-    lv_obj_t *btn_pose_badge;
-    lv_obj_t *lbl_pose_badge;
-    lv_obj_t *lbl_pose_desc;
-#endif
-
-#if ZVP_FEAT_COLOR_CAL
-    lv_obj_t *card_monitor;
-    lv_obj_t *badge_monitor;
-    lv_obj_t *lbl_monitor_badge;
+    /* Color Cal 二级设置菜单 */
+    lv_obj_t           *sub_cal;
+    lv_obj_t           *btn_cal_back;
+    lv_obj_t           *cal_list;
+    zvp_ui_v2_subrow_t  cal_rows[5];
+    lv_obj_t           *cal_status_box;
+    lv_obj_t           *cal_status_lbl;
 
     /* 监看还原模式选择器（PP 伽马对应模式网格 + 伪色开关） */
     lv_obj_t *mon_picker;
@@ -66,15 +68,14 @@ typedef struct zvp_disp_ui_ctx {
     lv_obj_t *mon_picker_lbls[ZVP_CAL_MON_COUNT + 1];
     int       mon_picker_sel;
 #endif
-#if ZVP_FEAT_PALETTE
-    lv_obj_t *card_palette;
-    lv_obj_t *badge_palette;
-    lv_obj_t *lbl_palette_badge;
-#endif
-#if ZVP_FEAT_PB_FOCUS
-    lv_obj_t *card_pbfocus;
-    lv_obj_t *badge_pbfocus;
-    lv_obj_t *lbl_pbfocus_badge;
+#if ZVP_FEAT_ASPECT
+    /* Aspect Ratio 二级设置菜单 */
+    lv_obj_t           *sub_aspect;
+    lv_obj_t           *btn_asp_back;
+    lv_obj_t           *asp_list;
+    zvp_ui_v2_subrow_t  asp_rows[6];
+    lv_obj_t           *asp_status_box;
+    lv_obj_t           *asp_status_lbl;
 #endif
 
 #if ZVP_FEAT_COLOR_CAL
@@ -142,9 +143,6 @@ static void sync_cal_layers_visibility(const zvp_runtime_t *rt)
     zvp_ui_set_hidden_if_changed(s_disp.drawer_backdrop, !(show_outer && s_disp.open_drawer != 0u));
     zvp_ui_set_hidden_if_changed(s_disp.ruler_bar, !show_wb);
     zvp_ui_set_hidden_if_changed(s_disp.param_dock, !show_outer);
-
-    bool show_picker = rt && rt->input.menu_visible && (s_disp.mode == ZVP_DISP_MODE_MON_PICKER);
-    zvp_ui_set_hidden_if_changed(s_disp.mon_picker, !show_picker);
 #else
     (void)rt;
 #endif
@@ -152,9 +150,7 @@ static void sync_cal_layers_visibility(const zvp_runtime_t *rt)
 
 static lv_obj_t *display_first_bento_card(void)
 {
-    if (s_disp.top_cnt > 0 && s_disp.top_cards[0]) return s_disp.top_cards[0];
-    if (s_disp.bot_cnt > 0 && s_disp.bot_cards[0]) return s_disp.bot_cards[0];
-    return NULL;
+    return (ZVP_DISP_ROW_COUNT > 0) ? s_disp.rows[0].row : NULL;
 }
 
 static void display_enter_mode(zvp_ui_t *ui, zvp_disp_mode_t mode)
@@ -172,7 +168,30 @@ static void display_enter_mode(zvp_ui_t *ui, zvp_disp_mode_t mode)
     }
 #endif
 
+    zvp_ui_set_hidden_if_changed(s_disp.list, mode != ZVP_DISP_MODE_LIST);
 #if ZVP_FEAT_COLOR_CAL
+    zvp_ui_set_hidden_if_changed(s_disp.sub_cal, mode != ZVP_DISP_MODE_CAL_SUB);
+    zvp_ui_set_hidden_if_changed(s_disp.mon_picker, mode != ZVP_DISP_MODE_MON_PICKER);
+#endif
+#if ZVP_FEAT_ASPECT
+    zvp_ui_set_hidden_if_changed(s_disp.sub_aspect, mode != ZVP_DISP_MODE_ASPECT_SUB);
+#endif
+
+#if ZVP_FEAT_COLOR_CAL
+    if (mode == ZVP_DISP_MODE_CAL_SUB) {
+#if ZVP_FEAT_ASPECT
+        zvp_ui_aspect_workbench_show(ui, rt, false);
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+        zvp_ui_pose_subpage_show(ui, rt, false);
+#endif
+        zvp_ui_set_workbench_active(ui, false);
+        zvp_ui_shell_set_submode(ui, true);
+        sync_cal_layers_visibility(rt);
+        zvp_ui_refresh(ui);
+        zvp_ui_set_focus_obj(ui, s_disp.cal_rows[0].row);
+        return;
+    }
     if (mode == ZVP_DISP_MODE_CAL_LIVE) {
         if (rt) {
             (void)zvp_color_cal_sync_external_bright(&rt->color_cal, zvp_monotonic_ms());
@@ -189,6 +208,8 @@ static void display_enter_mode(zvp_ui_t *ui, zvp_disp_mode_t mode)
     if (mode == ZVP_DISP_MODE_MON_PICKER) {
         s_disp.mon_picker_sel = (rt && rt->color_cal.monitor_lut < ZVP_CAL_MON_COUNT)
                                     ? (int)rt->color_cal.monitor_lut : 0;
+        zvp_ui_set_workbench_active(ui, false);
+        zvp_ui_shell_set_submode(ui, true);
         sync_cal_layers_visibility(rt);
         zvp_ui_refresh(ui);
         if (s_disp.mon_picker_btns[s_disp.mon_picker_sel]) {
@@ -198,6 +219,18 @@ static void display_enter_mode(zvp_ui_t *ui, zvp_disp_mode_t mode)
     }
 #endif
 #if ZVP_FEAT_ASPECT
+    if (mode == ZVP_DISP_MODE_ASPECT_SUB) {
+        zvp_ui_aspect_workbench_show(ui, rt, false);
+#if ZVP_FEAT_POSE_GUIDE
+        zvp_ui_pose_subpage_show(ui, rt, false);
+#endif
+        zvp_ui_set_workbench_active(ui, false);
+        zvp_ui_shell_set_submode(ui, true);
+        sync_cal_layers_visibility(rt);
+        zvp_ui_refresh(ui);
+        zvp_ui_set_focus_obj(ui, s_disp.asp_rows[0].row);
+        return;
+    }
     if (mode == ZVP_DISP_MODE_ASPECT_LIVE) {
         sync_cal_layers_visibility(rt);
         zvp_ui_aspect_workbench_show(ui, rt, true);
@@ -212,7 +245,6 @@ static void display_enter_mode(zvp_ui_t *ui, zvp_disp_mode_t mode)
 #endif
         zvp_ui_set_workbench_active(ui, false);
         zvp_ui_shell_set_submode(ui, true);
-        zvp_ui_set_hidden_if_changed(s_disp.bento_box, true);
         zvp_ui_pose_subpage_show(ui, rt, true);
         zvp_ui_refresh(ui);
         lv_obj_t *pf = zvp_ui_pose_subpage_initial_focus();
@@ -228,26 +260,24 @@ static void display_enter_mode(zvp_ui_t *ui, zvp_disp_mode_t mode)
     zvp_ui_pose_subpage_show(ui, rt, false);
 #endif
     zvp_ui_shell_set_submode(ui, false);
-    zvp_ui_set_hidden_if_changed(s_disp.bento_box, false);
     zvp_ui_set_workbench_active(ui, false);
     zvp_ui_refresh(ui);
     lv_obj_t *back_focus = display_first_bento_card();
 #if ZVP_FEAT_COLOR_CAL
-    if (prev == ZVP_DISP_MODE_CAL_LIVE && s_disp.card_cal) {
-        back_focus = s_disp.card_cal;
-    }
-    if (prev == ZVP_DISP_MODE_MON_PICKER && s_disp.card_monitor) {
-        back_focus = s_disp.card_monitor;
+    if (prev == ZVP_DISP_MODE_CAL_SUB || prev == ZVP_DISP_MODE_CAL_LIVE) {
+        back_focus = s_disp.rows[ZVP_DISP_ROW_CAL].row;
+    } else if (prev == ZVP_DISP_MODE_MON_PICKER) {
+        back_focus = s_disp.rows[ZVP_DISP_ROW_MON].row;
     }
 #endif
 #if ZVP_FEAT_ASPECT
-    if (prev == ZVP_DISP_MODE_ASPECT_LIVE && s_disp.card_aspect) {
-        back_focus = s_disp.card_aspect;
+    if (prev == ZVP_DISP_MODE_ASPECT_SUB || prev == ZVP_DISP_MODE_ASPECT_LIVE) {
+        back_focus = s_disp.rows[ZVP_DISP_ROW_ASPECT].row;
     }
 #endif
 #if ZVP_FEAT_POSE_GUIDE
-    if (prev == ZVP_DISP_MODE_POSE_SUB && s_disp.card_pose) {
-        back_focus = s_disp.card_pose;
+    if (prev == ZVP_DISP_MODE_POSE_SUB) {
+        back_focus = s_disp.rows[ZVP_DISP_ROW_POSE].row;
     }
 #endif
     (void)prev;
@@ -259,7 +289,7 @@ static void display_enter_mode(zvp_ui_t *ui, zvp_disp_mode_t mode)
 #if ZVP_FEAT_COLOR_CAL || ZVP_FEAT_ASPECT || ZVP_FEAT_POSE_GUIDE
 static void display_exit_workbench(zvp_ui_t *ui)
 {
-    display_enter_mode(ui, ZVP_DISP_MODE_BENTO);
+    display_enter_mode(ui, ZVP_DISP_MODE_LIST);
 }
 #endif
 
@@ -323,65 +353,149 @@ static void on_cal_ruler_peek(bool peeking, void *ud)
     sync_cal_layers_visibility(rt);
 }
 
-/* Bento 首页回调 */
-static void on_card_cal_clicked(lv_event_t *e)
+static void on_cal_sub_back(lv_event_t *e)
 {
     (void)e;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (rt) display_enter_mode(&rt->ui, ZVP_DISP_MODE_LIST);
+}
+
+static void on_cal_sub_enable(void *ud)
+{
+    (void)ud;
+    trigger_cal_toggle_enable(zvp_runtime_get(), "cal_sub");
+}
+
+static void on_cal_sub_preset(int delta, void *ud)
+{
+    (void)ud;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) return;
+    int idx = (int)rt->color_cal.preset_idx + delta;
+    while (idx < 0) idx += ZVP_CAL_PRESET_COUNT;
+    idx %= ZVP_CAL_PRESET_COUNT;
+    (void)zvp_color_cal_select_preset(&rt->color_cal, (uint8_t)idx, true, zvp_monotonic_ms());
+    zvp_ui_refresh(&rt->ui);
+}
+
+static void on_cal_sub_bright(int delta, void *ud)
+{
+    (void)ud;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) return;
+    int lv = (int)rt->color_cal.active_bright + delta;
+    while (lv < 0) lv += ZVP_CAL_BRIGHT_COUNT;
+    lv %= ZVP_CAL_BRIGHT_COUNT;
+    (void)zvp_color_cal_select_bright(&rt->color_cal, (uint8_t)lv, true, true, zvp_monotonic_ms());
+    zvp_ui_refresh(&rt->ui);
+}
+
+static void on_cal_sub_open_wb(void *ud)
+{
+    (void)ud;
     zvp_runtime_t *rt = zvp_runtime_get();
     if (rt) display_enter_mode(&rt->ui, ZVP_DISP_MODE_CAL_LIVE);
 }
 
-static void on_card_cal_badge_clicked(lv_event_t *e)
+static void on_cal_sub_reset(void *ud)
+{
+    (void)ud;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) return;
+    (void)zvp_color_cal_reset_params(&rt->color_cal, true, zvp_monotonic_ms());
+    zvp_ui_refresh(&rt->ui);
+}
+#endif
+
+#if ZVP_FEAT_ASPECT
+static void on_asp_sub_back(lv_event_t *e)
 {
     (void)e;
     zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_disp.card_cal);
-    trigger_cal_toggle_enable(rt, "bento_badge");
+    if (rt) display_enter_mode(&rt->ui, ZVP_DISP_MODE_LIST);
 }
-#endif /* ZVP_FEAT_COLOR_CAL */
 
-#if ZVP_FEAT_ASPECT
-static void on_card_aspect_clicked(lv_event_t *e)
+static void on_asp_sub_enable(void *ud)
 {
-    (void)e;
+    (void)ud;
+    zvp_ui_aspect_toggle_enable(zvp_runtime_get(), "asp_sub");
+}
+
+static void on_asp_sub_preset(int delta, void *ud)
+{
+    (void)ud;
+    zvp_ui_aspect_cycle_preset(zvp_runtime_get(), delta, "asp_sub");
+}
+
+static void on_asp_sub_style(int delta, void *ud)
+{
+    (void)ud;
+    zvp_ui_aspect_cycle_style(zvp_runtime_get(), delta, "asp_sub");
+}
+
+static void on_asp_sub_guide(int delta, void *ud)
+{
+    (void)ud;
+    zvp_ui_aspect_cycle_guide(zvp_runtime_get(), delta, "asp_sub");
+}
+
+static void on_asp_sub_par(int delta, void *ud)
+{
+    (void)ud;
+    zvp_ui_aspect_cycle_par(zvp_runtime_get(), delta, "asp_sub");
+}
+
+static void on_asp_sub_open_wb(void *ud)
+{
+    (void)ud;
     zvp_runtime_t *rt = zvp_runtime_get();
     if (rt) display_enter_mode(&rt->ui, ZVP_DISP_MODE_ASPECT_LIVE);
 }
-
-static void on_card_aspect_badge_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt) return;
-    zvp_aspect_set_enabled(&rt->aspect, !rt->aspect.enabled);
-    zvp_aspect_recompute(&rt->aspect, zvp_input_is_ui_rotated_180(&rt->input));
-    zvp_runtime_save_prefs();
-    zvp_logf("[aspect] bento_badge -> en=%d", rt->aspect.enabled ? 1 : 0);
-    zvp_ui_set_focus_obj(&rt->ui, s_disp.card_aspect);
-    zvp_ui_refresh(&rt->ui);
-    zvp_ui_sync_overlay(&rt->ui);
-}
-#endif /* ZVP_FEAT_ASPECT */
-
-#if ZVP_FEAT_POSE_GUIDE
-static void on_card_pose_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt) return;
-    display_enter_mode(&rt->ui, ZVP_DISP_MODE_POSE_SUB);
-}
-
-static void on_card_pose_badge_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_disp.card_pose);
-    zvp_ui_pose_toggle(&rt->ui, rt, "bento_badge");
-}
 #endif
+
+static void on_disp_row_press(void *ud)
+{
+    zvp_disp_row_id_t id = (zvp_disp_row_id_t)(uintptr_t)ud;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_disp.rows[id].row);
+    switch (id) {
+#if ZVP_FEAT_COLOR_CAL
+        case ZVP_DISP_ROW_CAL:
+            display_enter_mode(&rt->ui, ZVP_DISP_MODE_CAL_SUB);
+            break;
+        case ZVP_DISP_ROW_MON:
+            display_enter_mode(&rt->ui, ZVP_DISP_MODE_MON_PICKER);
+            break;
+#endif
+#if ZVP_FEAT_ASPECT
+        case ZVP_DISP_ROW_ASPECT:
+            display_enter_mode(&rt->ui, ZVP_DISP_MODE_ASPECT_LIVE);
+            break;
+#endif
+#if ZVP_FEAT_POSE_GUIDE
+        case ZVP_DISP_ROW_POSE:
+            display_enter_mode(&rt->ui, ZVP_DISP_MODE_POSE_SUB);
+            break;
+#endif
+#if ZVP_FEAT_PALETTE
+        case ZVP_DISP_ROW_PALETTE:
+            zvp_ui_toggle_palette(&rt->ui, "display_list");
+            break;
+#endif
+#if ZVP_FEAT_PB_FOCUS
+        case ZVP_DISP_ROW_PBFOCUS:
+            rt->pb_focus_enabled = !rt->pb_focus_enabled;
+            zvp_pb_focus_set_enabled(rt->pb_focus_enabled);
+            zvp_runtime_save_prefs();
+            zvp_logf("[pbf] toggle(display_list) -> %d", rt->pb_focus_enabled ? 1 : 0);
+            zvp_ui_refresh(&rt->ui);
+            break;
+#endif
+        default:
+            break;
+    }
+}
 
 #if ZVP_FEAT_COLOR_CAL
 #define ZVP_MON_PICKER_FC_IDX  ((int)ZVP_CAL_MON_COUNT)
@@ -396,13 +510,13 @@ static void on_mon_picker_item_clicked(lv_event_t *e)
         bool next = !rt->color_cal.false_color;
         (void)zvp_color_cal_set_false_color(&rt->color_cal, next, true, zvp_monotonic_ms());
         zvp_logf("[cal] false_color -> %d (%s)", next ? 1 : 0, next ? "on" : "off");
-        display_enter_mode(&rt->ui, ZVP_DISP_MODE_BENTO);
+        display_enter_mode(&rt->ui, ZVP_DISP_MODE_LIST);
         return;
     }
     (void)zvp_color_cal_set_monitor_lut(&rt->color_cal, idx, true, zvp_monotonic_ms());
     zvp_logf("[cal] monitor_lut -> %u (%s)", (unsigned)idx,
              zvp_cal_monitor_label(idx, true));
-    display_enter_mode(&rt->ui, ZVP_DISP_MODE_BENTO);
+    display_enter_mode(&rt->ui, ZVP_DISP_MODE_LIST);
 }
 
 static void on_mon_picker_back_clicked(lv_event_t *e)
@@ -410,42 +524,7 @@ static void on_mon_picker_back_clicked(lv_event_t *e)
     (void)e;
     zvp_runtime_t *rt = zvp_runtime_get();
     if (!rt) return;
-    display_enter_mode(&rt->ui, ZVP_DISP_MODE_BENTO);
-}
-
-static void on_card_monitor_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_disp.card_monitor);
-    display_enter_mode(&rt->ui, ZVP_DISP_MODE_MON_PICKER);
-}
-#endif
-
-#if ZVP_FEAT_PALETTE
-static void on_card_palette_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_disp.card_palette);
-    zvp_ui_toggle_palette(&rt->ui, "display_bento");
-}
-#endif
-
-#if ZVP_FEAT_PB_FOCUS
-static void on_card_pbfocus_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_disp.card_pbfocus);
-    rt->pb_focus_enabled = !rt->pb_focus_enabled;
-    zvp_pb_focus_set_enabled(rt->pb_focus_enabled);
-    zvp_runtime_save_prefs();
-    zvp_logf("[pbf] toggle(display_bento) -> %d", rt->pb_focus_enabled ? 1 : 0);
-    zvp_ui_refresh(&rt->ui);
+    display_enter_mode(&rt->ui, ZVP_DISP_MODE_LIST);
 }
 #endif
 
@@ -635,250 +714,153 @@ static void build_drawer_row(lv_obj_t *drawer, uint32_t count,
 }
 #endif /* ZVP_FEAT_COLOR_CAL */
 
+#if ZVP_FEAT_POSE_GUIDE
+static void pose_unlock_dexp_and_open(void *ud)
+{
+    zvp_runtime_t *rt = zvp_runtime_get();
+    (void)ud;
+    if (!rt) return;
+#if ZVP_FEAT_DOUBLE_EXP
+    if (zvp_dexp_is_active(&rt->dexp)) {
+        (void)zvp_dexp_cancel(&rt->dexp, ZVP_DEXP_ERR_CANCELED);
+    }
+#endif
+    display_enter_mode(&rt->ui, ZVP_DISP_MODE_POSE_SUB);
+}
+
+static void on_pose_row_locked(void *ud)
+{
+    zvp_runtime_t *rt = zvp_runtime_get();
+    (void)ud;
+    if (!rt) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_disp.rows[ZVP_DISP_ROW_POSE].row);
+    zvp_ui_v2_lock_desc_t d;
+    memset(&d, 0, sizeof(d));
+    d.title = ZVP_TR("无法打开: 姿势引导", "Cannot Open: Pose Guide", "Khong mo duoc: Pose Guide", "開けません: ポーズガイド", "เปิดไม่ได้: ไกด์ท่าโพส", "Terkunci: Panduan Pose", "無法開啟: 姿勢引導");
+    d.why = ZVP_TR("双重曝光当前正使用全屏叠影图层。", "Double Exposure is currently using the full-screen overlay.", "Phơi kép đang dùng lớp phủ toàn màn hình.", "多重露光がオーバーレイを使用中です。", "ภาพซ้อนกำลังใช้เลเยอร์เต็มหน้าจออยู่", "Eksposur Ganda sedang memakai overlay.", "雙重曝光目前正使用全螢幕疊影圖層。");
+    d.guide_hdr = ZVP_TR("解锁并启用姿势引导：", "To unlock & use Pose Guide:", "Cách mở khóa:", "解除方法:", "วิธีปลดล็อก:", "Cara buka kunci:", "解鎖並啟用姿勢引導：");
+    d.guide1 = ZVP_TR("1. 退出双重曝光武装状态（或点下方按钮）。", "1. Disarm Double Exposure (or tap below).", "1. Tắt Phơi kép (hoặc bấm dưới).", "1. 多重露光を解除 (または下のボタン)。", "1. ปิดภาพซ้อนก่อน (หรือกดด้านล่าง)", "1. Nonaktifkan Eksposur Ganda (atau ketuk).", "1. 退出雙重曝光武裝（或點下方按鈕）。");
+    d.guide2 = ZVP_TR("2. 从 Tools -> Double Exposure 或下方即可切换。", "2. Switch back from Tools anytime when ready.", "2. Bật lại ở Tools khi cần.", "2. 必要に応じて Tools から再設定できます。", "2. เปิดกลับที่ Tools ได้ทุกเมื่อ", "2. Bisa dibuka lagi di Tools kapan saja.", "2. 可隨時於 Tools 重新切換。");
+    d.note_red = ZVP_TR("提示: 姿势引导与双重曝光共享全屏叠影层，不可同时开。", "Note: Pose Guide & Double Exposure share one overlay layer.", "Lưu ý: Dùng chung lớp phủ nên không bật cùng lúc.", "注意: 全画面レイヤー共有のため併用できません。", "หมายเหตุ: ใช้เลเยอร์ทับซ้อนร่วมกัน จึงเปิดพร้อมกันไม่ได้", "Catatan: Berbagi layar overlay yang sama.", "提示: 姿勢引導與雙重曝光共用全螢幕疊影層。");
+    d.action_lbl = ZVP_TR("退出双重曝光并打开", "Disarm Double Exp & Open", "Tắt Phơi kép & mở", "多重露光を解除して開く", "ปิดภาพซ้อนและเปิด", "Matikan Eksposur & Buka", "退出雙重曝光並開啟");
+    d.on_action = pose_unlock_dexp_and_open;
+    zvp_ui_v2_show_lock_popup(&rt->ui, &d);
+}
+#endif
+
 static void display_build(zvp_ui_t *ui, lv_obj_t *page)
 {
     (void)ui;
     memset(&s_disp, 0, sizeof(s_disp));
-    s_disp.mode = ZVP_DISP_MODE_BENTO;
+    s_disp.mode = ZVP_DISP_MODE_LIST;
 
-    s_disp.bento_box = lv_obj_create(page);
-    lv_obj_set_pos(s_disp.bento_box, 0, 0);
-    lv_obj_set_size(s_disp.bento_box, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_style_bg_opa(s_disp.bento_box, 0, 0);
-    lv_obj_set_style_border_width(s_disp.bento_box, 0, 0);
-    lv_obj_set_style_pad_all(s_disp.bento_box, 0, 0);
-    lv_obj_clear_flag(s_disp.bento_box, LV_OBJ_FLAG_SCROLLABLE);
-
-    /* 动态统计上下排启用卡片数量并计算对称尺寸（精简版自动拉伸为通栏对称 2 卡） */
-    const int top_total = (ZVP_FEAT_COLOR_CAL ? 1 : 0) +
-                          (ZVP_FEAT_ASPECT ? 1 : 0) +
-                          (ZVP_FEAT_POSE_GUIDE ? 1 : 0);
-    const int bot_total = (ZVP_FEAT_COLOR_CAL ? 1 : 0) +
-                          (ZVP_FEAT_PALETTE ? 1 : 0) +
-                          (ZVP_FEAT_PB_FOCUS ? 1 : 0);
-
-    const int32_t top_w = (top_total == 3) ? 196 : ((top_total == 2) ? 299 : 608);
-    const int32_t top_h = (bot_total > 0) ? 182 : 350;
-    const int32_t badge_w = (top_total == 3) ? 68 : 96;
-    const int32_t badge_h = (top_total == 3) ? 30 : 36;
-    const int32_t badge_x = top_w - badge_w - 12;
-    const int32_t desc_w = top_w - 24;
-    const lv_font_t *top_title_font = (top_total == 3) ? &zvp_font_zh20 : &zvp_font_zh24;
-    int top_col = 0;
-    (void)top_w;
-    (void)top_h;
-    (void)badge_w;
-    (void)badge_h;
-    (void)badge_x;
-    (void)desc_w;
-    (void)top_title_font;
-    (void)top_col;
+    bool has_scroll = ((int)ZVP_DISP_ROW_COUNT > 5);
+    s_disp.list = zvp_ui_v2_list_create(page, 0, 0, ZVP_SCREEN_WIDTH, 352, 8, has_scroll);
 
 #if ZVP_FEAT_COLOR_CAL
-    /* 上排：屏幕校色 */
-    {
-        int32_t cx = 16 + top_col * (top_w + 10);
-        s_disp.card_cal = lv_button_create(s_disp.bento_box);
-        lv_obj_set_pos(s_disp.card_cal, cx, 10);
-        lv_obj_set_size(s_disp.card_cal, top_w, top_h);
-        zvp_ui_style_m1_card(s_disp.card_cal, false);
-        lv_obj_add_event_cb(s_disp.card_cal, on_card_cal_clicked, LV_EVENT_CLICKED, NULL);
+    zvp_ui_v2_make_row(
+        s_disp.list,
+        ZVP_TR("屏幕校色", "Color Cal", "Cân màu", "液晶キャリブ", "ปรับสีจอ", "Kalibrasi", "螢幕校色"),
+        ZVP_TR("自定义屏幕 RGB、伽马与亮度档位", "Custom LCD RGB, Gamma & Brightness", "RGB, Gamma & Độ sáng", "RGB・ガンマ・明るさ", "RGB แกมมา และความสว่าง", "RGB, Gamma & Kecerahan", "自訂螢幕 RGB、伽馬與亮度"),
+        false, true, true, has_scroll,
+        on_disp_row_press, NULL, (void *)(uintptr_t)ZVP_DISP_ROW_CAL,
+        &s_disp.rows[ZVP_DISP_ROW_CAL]);
 
-        lv_obj_t *lt_cal = zvp_ui_make_label(s_disp.card_cal,
-                                             ZVP_TR("屏幕校色", "Color Cal", "Cân màu", "液晶キャリブ", "ปรับสีจอ", "Kalibrasi", "螢幕校色"),
-                                             top_title_font, ZVP_COLOR_WHITE);
-        lv_obj_set_pos(lt_cal, 12, 12);
-        lv_obj_set_width(lt_cal, badge_x - 16);
-        lv_label_set_long_mode(lt_cal, LV_LABEL_LONG_CLIP);
-
-        s_disp.btn_cal_badge = lv_button_create(s_disp.card_cal);
-        lv_obj_set_pos(s_disp.btn_cal_badge, badge_x, 10);
-        lv_obj_set_size(s_disp.btn_cal_badge, badge_w, badge_h);
-        zvp_ui_style_m1_mini_btn(s_disp.btn_cal_badge, ZVP_UI_TONE_NEUTRAL);
-        lv_obj_add_event_cb(s_disp.btn_cal_badge, on_card_cal_badge_clicked, LV_EVENT_CLICKED, NULL);
-        s_disp.lbl_cal_badge = zvp_ui_make_label(s_disp.btn_cal_badge, ZVP_TR("关闭", "OFF", "Tắt", "切", "ปิด", "OFF", "關閉"),
-                                                 &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-        lv_obj_center(s_disp.lbl_cal_badge);
-
-        s_disp.lbl_cal_desc = zvp_ui_make_label(s_disp.card_cal, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-        lv_obj_set_pos(s_disp.lbl_cal_desc, 12, 54);
-        lv_obj_set_width(s_disp.lbl_cal_desc, desc_w);
-        lv_label_set_long_mode(s_disp.lbl_cal_desc, LV_LABEL_LONG_WRAP);
-
-        lv_obj_t *cal_go = zvp_ui_make_label(s_disp.card_cal,
-                                             ZVP_TR("进入工作台 >", "Workbench >", "Vào bảng >", "調整画面へ >", "เปิดแผงปรับ >", "Panel >", "進入工作臺 >"),
-                                             &zvp_font_zh18, ZVP_COLOR_TEXT_DIS);
-        lv_obj_set_pos(cal_go, 12, top_h - 34);
-        s_disp.top_cards[s_disp.top_cnt++] = s_disp.card_cal;
-        top_col++;
-    }
+    zvp_ui_v2_make_row(
+        s_disp.list,
+        ZVP_TR("监看还原", "Monitor LUT", "LUT Xem", "モニタLUT", "LUT จอ", "LUT Monitor", "監看還原"),
+        ZVP_TR("Log 还原辅助与伪色曝光监测", "View LUT assist & False Color overlay", "Hỗ trợ LUT & False Color", "Log補助とフォルスカラー", "ตัวช่วย LUT และสีหลอก", "Bantu LUT & False Color", "Log 還原輔助與偽色曝監"),
+        false, true, true, has_scroll,
+        on_disp_row_press, NULL, (void *)(uintptr_t)ZVP_DISP_ROW_MON,
+        &s_disp.rows[ZVP_DISP_ROW_MON]);
 #endif
 
 #if ZVP_FEAT_ASPECT
-    /* 上排：纵横比遮罩 */
-    {
-        int32_t cx = 16 + top_col * (top_w + 10);
-        s_disp.card_aspect = lv_button_create(s_disp.bento_box);
-        lv_obj_set_pos(s_disp.card_aspect, cx, 10);
-        lv_obj_set_size(s_disp.card_aspect, top_w, top_h);
-        zvp_ui_style_m1_card(s_disp.card_aspect, false);
-        lv_obj_add_event_cb(s_disp.card_aspect, on_card_aspect_clicked, LV_EVENT_CLICKED, NULL);
-
-        lv_obj_t *lt_asp = zvp_ui_make_label(s_disp.card_aspect,
-                                             ZVP_TR("纵横比遮罩", "Aspect", "Tỷ lệ", "アスペクト枠", "กรอบสัดส่วน", "Rasio", "縱橫比遮罩"),
-                                             top_title_font, ZVP_COLOR_WHITE);
-        lv_obj_set_pos(lt_asp, 12, 12);
-        lv_obj_set_width(lt_asp, badge_x - 16);
-        lv_label_set_long_mode(lt_asp, LV_LABEL_LONG_CLIP);
-
-        s_disp.btn_aspect_badge = lv_button_create(s_disp.card_aspect);
-        lv_obj_set_pos(s_disp.btn_aspect_badge, badge_x, 10);
-        lv_obj_set_size(s_disp.btn_aspect_badge, badge_w, badge_h);
-        zvp_ui_style_m1_mini_btn(s_disp.btn_aspect_badge, ZVP_UI_TONE_NEUTRAL);
-        lv_obj_add_event_cb(s_disp.btn_aspect_badge, on_card_aspect_badge_clicked, LV_EVENT_CLICKED, NULL);
-        s_disp.lbl_aspect_badge = zvp_ui_make_label(s_disp.btn_aspect_badge, ZVP_TR("关闭", "OFF", "Tắt", "切", "ปิด", "OFF", "關閉"),
-                                                    &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-        lv_obj_center(s_disp.lbl_aspect_badge);
-
-        s_disp.lbl_aspect_desc = zvp_ui_make_label(s_disp.card_aspect, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-        lv_obj_set_pos(s_disp.lbl_aspect_desc, 12, 54);
-        lv_obj_set_width(s_disp.lbl_aspect_desc, desc_w);
-        lv_label_set_long_mode(s_disp.lbl_aspect_desc, LV_LABEL_LONG_WRAP);
-
-        lv_obj_t *asp_go = zvp_ui_make_label(s_disp.card_aspect,
-                                             ZVP_TR("进入工作台 >", "Workbench >", "Vào bảng >", "調整画面へ >", "เปิดแผงปรับ >", "Panel >", "進入工作臺 >"),
-                                             &zvp_font_zh18, ZVP_COLOR_TEXT_DIS);
-        lv_obj_set_pos(asp_go, 12, top_h - 34);
-        s_disp.top_cards[s_disp.top_cnt++] = s_disp.card_aspect;
-        top_col++;
-    }
+    zvp_ui_v2_make_row(
+        s_disp.list,
+        ZVP_TR("纵横比遮罩", "Aspect Ratio", "Tỷ lệ khung", "アスペクト枠", "กรอบสัดส่วน", "Rasio Aspek", "縱橫比遮罩"),
+        ZVP_TR("画幅遮罩线与构图参考线", "Frame mask lines & composition guide", "Khung tỷ lệ & đường dẫn", "アスペクト枠・ガイド", "เส้นกรอบและไกด์จัดองค์ประกอบ", "Garis rasio & panduan", "畫幅遮罩線與構圖參考線"),
+        false, true, true, has_scroll,
+        on_disp_row_press, NULL, (void *)(uintptr_t)ZVP_DISP_ROW_ASPECT,
+        &s_disp.rows[ZVP_DISP_ROW_ASPECT]);
 #endif
 
 #if ZVP_FEAT_POSE_GUIDE
-    /* 上排：姿势引导 */
-    {
-        int32_t cx = 16 + top_col * (top_w + 10);
-        s_disp.card_pose = lv_button_create(s_disp.bento_box);
-        lv_obj_set_pos(s_disp.card_pose, cx, 10);
-        lv_obj_set_size(s_disp.card_pose, top_w, top_h);
-        zvp_ui_style_m1_card(s_disp.card_pose, false);
-        lv_obj_add_event_cb(s_disp.card_pose, on_card_pose_clicked, LV_EVENT_CLICKED, NULL);
-
-        lv_obj_t *lt_pose = zvp_ui_make_label(s_disp.card_pose,
-                                              ZVP_TR("姿势引导", "Pose Guide", "Dáng mẫu", "ポーズガイド", "ไกด์ท่าโพส", "Panduan Pose", "姿勢引導"),
-                                              top_title_font, ZVP_COLOR_WHITE);
-        lv_obj_set_pos(lt_pose, 12, 12);
-        lv_obj_set_width(lt_pose, badge_x - 16);
-        lv_label_set_long_mode(lt_pose, LV_LABEL_LONG_CLIP);
-
-        s_disp.btn_pose_badge = lv_button_create(s_disp.card_pose);
-        lv_obj_set_pos(s_disp.btn_pose_badge, badge_x, 10);
-        lv_obj_set_size(s_disp.btn_pose_badge, badge_w, badge_h);
-        zvp_ui_style_m1_mini_btn(s_disp.btn_pose_badge, ZVP_UI_TONE_NEUTRAL);
-        lv_obj_add_event_cb(s_disp.btn_pose_badge, on_card_pose_badge_clicked, LV_EVENT_CLICKED, NULL);
-        s_disp.lbl_pose_badge = zvp_ui_make_label(s_disp.btn_pose_badge, ZVP_TR("关闭", "OFF", "Tắt", "切", "ปิด", "OFF", "關閉"),
-                                                  &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-        lv_obj_center(s_disp.lbl_pose_badge);
-
-        s_disp.lbl_pose_desc = zvp_ui_make_label(s_disp.card_pose, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-        lv_obj_set_pos(s_disp.lbl_pose_desc, 12, 54);
-        lv_obj_set_width(s_disp.lbl_pose_desc, desc_w);
-        lv_label_set_long_mode(s_disp.lbl_pose_desc, LV_LABEL_LONG_WRAP);
-
-        lv_obj_t *pose_go = zvp_ui_make_label(s_disp.card_pose,
-                                              ZVP_TR("设置与图库 >", "Settings & Grid >", "Cài đặt & Kho >", "設定・一覧 >", "ตั้งค่าและคลัง >", "Atur & Galeri >", "設定與相簿 >"),
-                                              &zvp_font_zh18, ZVP_COLOR_TEXT_DIS);
-        lv_obj_set_pos(pose_go, 12, top_h - 34);
-        s_disp.top_cards[s_disp.top_cnt++] = s_disp.card_pose;
-        top_col++;
-    }
-#endif
-
-    /* 下排动态快捷开关卡 */
-    const int32_t bot_w = (bot_total == 3) ? 196 : ((bot_total == 2) ? 299 : 608);
-    const int32_t bot_y = (top_total > 0) ? 202 : 10;
-    const int32_t bot_h = (top_total > 0) ? 158 : 350;
-    int bot_col = 0;
-    (void)bot_w;
-    (void)bot_y;
-    (void)bot_h;
-    (void)bot_col;
-
-#if ZVP_FEAT_COLOR_CAL
-    {
-        int32_t cx = 16 + bot_col * (bot_w + 10);
-        s_disp.card_monitor = lv_button_create(s_disp.bento_box);
-        lv_obj_set_pos(s_disp.card_monitor, cx, bot_y);
-        lv_obj_set_size(s_disp.card_monitor, bot_w, bot_h);
-        zvp_ui_style_m1_card(s_disp.card_monitor, false);
-        lv_obj_add_event_cb(s_disp.card_monitor, on_card_monitor_clicked, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *lt_mon = zvp_ui_make_label(s_disp.card_monitor,
-                                             ZVP_TR("监看还原", "Monitor LUT", "LUT Xem", "モニタLUT", "LUT จอ", "LUT Monitor", "監看還原"),
-                                             &zvp_font_zh20, ZVP_COLOR_WHITE);
-        lv_obj_set_pos(lt_mon, 14, 16);
-        s_disp.badge_monitor = zvp_ui_make_m1_badge(s_disp.card_monitor, &s_disp.lbl_monitor_badge);
-        lv_obj_set_pos(s_disp.badge_monitor, 14, 56);
-        lv_obj_t *mon_sub = zvp_ui_make_label(s_disp.card_monitor,
-                                              ZVP_TR("点击选择模式", "Tap to choose mode", "Chạm để chọn", "タップでモード選択", "แตะเพื่อเลือกโหมด", "Ketuk pilih mode", "點選選擇模式"),
-                                              &zvp_font_zh18, ZVP_COLOR_TEXT_DIS);
-        lv_obj_set_pos(mon_sub, 14, bot_h - 40);
-        s_disp.bot_cards[s_disp.bot_cnt++] = s_disp.card_monitor;
-        bot_col++;
-    }
+    zvp_ui_v2_make_row(
+        s_disp.list,
+        ZVP_TR("姿势引导", "Pose Guide", "Dáng mẫu", "ポーズガイド", "ไกด์ท่าโพส", "Panduan Pose", "姿勢引導"),
+        ZVP_TR("构图线稿模板与 SD 卡图库导入", "Composition templates & SD image loader", "Mẫu dáng & nhập từ SD", "構図テンプレート・SD読込", "แม่แบบท่าโพสจาก SD", "Templat pose & muat SD", "構圖線稿範本與 SD 卡匯入"),
+        false, true, true, has_scroll,
+        on_disp_row_press, NULL, (void *)(uintptr_t)ZVP_DISP_ROW_POSE,
+        &s_disp.rows[ZVP_DISP_ROW_POSE]);
+    s_disp.rows[ZVP_DISP_ROW_POSE].on_locked = on_pose_row_locked;
 #endif
 
 #if ZVP_FEAT_PALETTE
-    {
-        int32_t cx = 16 + bot_col * (bot_w + 10);
-        s_disp.card_palette = lv_button_create(s_disp.bento_box);
-        lv_obj_set_pos(s_disp.card_palette, cx, bot_y);
-        lv_obj_set_size(s_disp.card_palette, bot_w, bot_h);
-        zvp_ui_style_m1_card(s_disp.card_palette, false);
-        lv_obj_add_event_cb(s_disp.card_palette, on_card_palette_clicked, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *lt_pal = zvp_ui_make_label(s_disp.card_palette,
-                                             ZVP_TR("调色盘浮窗", "Color Pad", "Bảng màu", "カラーパッド", "พาเลตต์สี", "Palet Warna", "調色盤浮窗"),
-                                             &zvp_font_zh20, ZVP_COLOR_WHITE);
-        lv_obj_set_pos(lt_pal, 14, 16);
-        s_disp.badge_palette = zvp_ui_make_m1_badge(s_disp.card_palette, &s_disp.lbl_palette_badge);
-        lv_obj_set_pos(s_disp.badge_palette, 14, 56);
-        lv_obj_t *pal_sub = zvp_ui_make_label(s_disp.card_palette,
-                                              ZVP_TR("支持 Fn 长按呼出", "Hold Fn in shooting", "Giữ Fn để mở", "撮影中にFn長押し", "กด Fn ค้างขณะถ่าย", "Tahan Fn saat motret", "支援 Fn 長按撥出"),
-                                              &zvp_font_zh18, ZVP_COLOR_TEXT_DIS);
-        lv_obj_set_pos(pal_sub, 14, bot_h - 40);
-        s_disp.bot_cards[s_disp.bot_cnt++] = s_disp.card_palette;
-        bot_col++;
-    }
+    zvp_ui_v2_make_row(
+        s_disp.list,
+        ZVP_TR("调色盘浮窗", "Color Pad", "Bảng màu", "カラーパッド", "พาเลตต์สี", "Palet Warna", "調色盤浮窗"),
+        ZVP_TR("屏幕实时调色盘 (长按 Fn 键快速呼出)", "On-screen palette drawer (Hold Fn to open)", "Bảng màu nhanh (Giữ Fn)", "Fn長押しでパレット表示", "พาเลตต์สีสด (กด Fn ค้าง)", "Palet warna cepat (Tahan Fn)", "螢幕即時調色盤 (長按 Fn 撥出)"),
+        true, false, false, has_scroll,
+        on_disp_row_press, NULL, (void *)(uintptr_t)ZVP_DISP_ROW_PALETTE,
+        &s_disp.rows[ZVP_DISP_ROW_PALETTE]);
 #endif
 
 #if ZVP_FEAT_PB_FOCUS
-    {
-        int32_t cx = 16 + bot_col * (bot_w + 10);
-        s_disp.card_pbfocus = lv_button_create(s_disp.bento_box);
-        lv_obj_set_pos(s_disp.card_pbfocus, cx, bot_y);
-        lv_obj_set_size(s_disp.card_pbfocus, bot_w, bot_h);
-        zvp_ui_style_m1_card(s_disp.card_pbfocus, false);
-        lv_obj_add_event_cb(s_disp.card_pbfocus, on_card_pbfocus_clicked, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *lt_pbf = zvp_ui_make_label(s_disp.card_pbfocus,
-                                             ZVP_TR("回放对焦框", "PB Focus Box", "Khung AF", "再生AF枠", "กรอบ AF", "Kotak AF PB", "重播對焦框"),
-                                             &zvp_font_zh20, ZVP_COLOR_WHITE);
-        lv_obj_set_pos(lt_pbf, 14, 16);
-        s_disp.badge_pbfocus = zvp_ui_make_m1_badge(s_disp.card_pbfocus, &s_disp.lbl_pbfocus_badge);
-        lv_obj_set_pos(s_disp.badge_pbfocus, 14, 56);
-        lv_obj_t *pbf_sub = zvp_ui_make_label(s_disp.card_pbfocus,
-                                              ZVP_TR("回放标记合焦点", "Mark focus point", "Hiện điểm nét", "再生時に合焦点を表示", "แสดงจุดโฟกัสตอนดูภาพ", "Tandai titik fokus", "重播標記合焦點"),
-                                              &zvp_font_zh18, ZVP_COLOR_TEXT_DIS);
-        lv_obj_set_pos(pbf_sub, 14, bot_h - 40);
-        s_disp.bot_cards[s_disp.bot_cnt++] = s_disp.card_pbfocus;
-        bot_col++;
-    }
+    zvp_ui_v2_make_row(
+        s_disp.list,
+        ZVP_TR("回放对焦框", "PB Focus Box", "Khung AF", "再生AF枠", "กรอบ AF", "Kotak AF PB", "重播對焦框"),
+        ZVP_TR("回放照片时叠加显示合焦点框", "Show AF focus point overlay during Playback", "Hiện điểm nét khi xem lại", "再生時に合焦点を表示", "แสดงจุดโฟกัสตอนดูภาพ", "Tandai titik fokus saat playback", "重播照片時顯示合焦點框"),
+        true, false, false, has_scroll,
+        on_disp_row_press, NULL, (void *)(uintptr_t)ZVP_DISP_ROW_PBFOCUS,
+        &s_disp.rows[ZVP_DISP_ROW_PBFOCUS]);
 #endif
 
 #if ZVP_FEAT_COLOR_CAL
-    /* 监看还原模式选择器（4 列 × 3 行网格，覆盖 Bento 首页；11 项 = 10 模式 + 伪色开关） */
+    /* Color Cal 二级菜单 (0,0,640,397) */
+    s_disp.sub_cal = lv_obj_create(page);
+    lv_obj_set_pos(s_disp.sub_cal, 0, 0);
+    lv_obj_set_size(s_disp.sub_cal, ZVP_SCREEN_WIDTH, 397);
+    lv_obj_set_style_bg_color(s_disp.sub_cal, ZVP_COLOR_M1_CANVAS, 0);
+    lv_obj_set_style_bg_opa(s_disp.sub_cal, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_disp.sub_cal, 0, 0);
+    lv_obj_set_style_radius(s_disp.sub_cal, 0, 0);
+    lv_obj_set_style_pad_all(s_disp.sub_cal, 0, 0);
+    lv_obj_clear_flag(s_disp.sub_cal, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_disp.sub_cal, LV_OBJ_FLAG_HIDDEN);
+
+    zvp_ui_v2_subhead_create(s_disp.sub_cal,
+                             ZVP_TR("屏幕校色", "Color Cal", "Cân màu", "液晶キャリブ", "ปรับสีจอ", "Kalibrasi", "螢幕校色"),
+                             on_cal_sub_back, NULL, &s_disp.btn_cal_back, NULL);
+    s_disp.cal_list = zvp_ui_v2_list_create(s_disp.sub_cal, 0, 45, 640, 307, 7, false);
+    zvp_ui_v2_make_subrow(s_disp.cal_list,
+                          ZVP_TR("启用屏幕校色", "Enable Color Cal", "Bật cân màu", "キャリブ有効", "เปิดปรับสีจอ", "Aktifkan Kalibrasi", "啟用螢幕校色"),
+                          NULL, ZVP_UI_SUBROW_SWITCH, false,
+                          on_cal_sub_enable, NULL, NULL, &s_disp.cal_rows[0]);
+    zvp_ui_v2_make_subrow(s_disp.cal_list,
+                          ZVP_TR("校色预设", "Preset Profile", "Cấu hình", "プリセット", "โปรไฟล์", "Profil Preset", "校色預設"),
+                          NULL, ZVP_UI_SUBROW_CYCLE, false,
+                          NULL, on_cal_sub_preset, NULL, &s_disp.cal_rows[1]);
+    zvp_ui_v2_make_subrow(s_disp.cal_list,
+                          ZVP_TR("亮度档位", "Brightness Tier", "Mức sáng", "明るさ", "ระดับความสว่าง", "Level Terang", "亮度檔位"),
+                          NULL, ZVP_UI_SUBROW_CYCLE, false,
+                          NULL, on_cal_sub_bright, NULL, &s_disp.cal_rows[2]);
+    zvp_ui_v2_make_subrow(s_disp.cal_list,
+                          ZVP_TR("色温 / 伽马 / RGB 微调", "Temp / Gamma / RGB", "Tinh chỉnh RGB", "色温度 / RGB 調整", "ปรับละเอียด RGB", "Atur RGB & Gamma", "色溫 / 伽馬 / RGB 微調"),
+                          ZVP_TR("进入实时透明工作台细调", "Open live transparent workbench", "Mở bảng chỉnh trực tiếp", "リアルタイム調整を開く", "เปิดแผงปรับสด", "Buka panel langsung", "進入即時透明工作臺細調"),
+                          ZVP_UI_SUBROW_ACTION, false,
+                          on_cal_sub_open_wb, NULL, NULL, &s_disp.cal_rows[3]);
+    zvp_ui_v2_make_subrow(s_disp.cal_list,
+                          ZVP_TR("重置当前档位参数", "Reset Current Tier", "Đặt lại mức này", "現在レベルをリセット", "รีเซ็ตระดับนี้", "Reset Level Ini", "重置目前檔位參數"),
+                          NULL, ZVP_UI_SUBROW_ACTION, false,
+                          on_cal_sub_reset, NULL, NULL, &s_disp.cal_rows[4]);
+    s_disp.cal_status_box = zvp_ui_v2_make_sub_status(s_disp.sub_cal, &s_disp.cal_status_lbl);
+
+    /* 监看还原模式选择器（4 列 × 3 行统一暗色网格，11 项 = 10 模式 + 伪色开关） */
     s_disp.mon_picker = lv_obj_create(page);
     lv_obj_set_pos(s_disp.mon_picker, 0, 0);
-    lv_obj_set_size(s_disp.mon_picker, ZVP_SCREEN_WIDTH, ZVP_SCREEN_HEIGHT);
-    lv_obj_set_style_bg_color(s_disp.mon_picker, ZVP_COLOR_BG_BLACK, 0);
+    lv_obj_set_size(s_disp.mon_picker, ZVP_SCREEN_WIDTH, 397);
+    lv_obj_set_style_bg_color(s_disp.mon_picker, ZVP_COLOR_M1_CANVAS, 0);
     lv_obj_set_style_bg_opa(s_disp.mon_picker, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_disp.mon_picker, 0, 0);
     lv_obj_set_style_radius(s_disp.mon_picker, 0, 0);
@@ -886,28 +868,18 @@ static void display_build(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_clear_flag(s_disp.mon_picker, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_disp.mon_picker, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t *mon_title = zvp_ui_make_label(s_disp.mon_picker,
-                                            ZVP_TR("监看还原模式", "Monitor LUT Mode", "Chế độ LUT xem", "モニタLUTモード", "โหมด LUT จอ", "Mode LUT Monitor", "監看還原模式"),
-                                            &zvp_font_zh24, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(mon_title, 20, 14);
-
-    s_disp.btn_mon_picker_back = lv_button_create(s_disp.mon_picker);
-    lv_obj_set_pos(s_disp.btn_mon_picker_back, 520, 10);
-    lv_obj_set_size(s_disp.btn_mon_picker_back, 100, 44);
-    zvp_ui_style_m1_mini_btn(s_disp.btn_mon_picker_back, ZVP_UI_TONE_NEUTRAL);
-    lv_obj_add_event_cb(s_disp.btn_mon_picker_back, on_mon_picker_back_clicked, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *lbl_mon_back = zvp_ui_make_label(s_disp.btn_mon_picker_back,
-                                               ZVP_TR("返回", "Back", "Lùi", "戻る", "กลับ", "Kembali", "返回"),
-                                               &zvp_font_zh18, ZVP_COLOR_WHITE);
-    lv_obj_center(lbl_mon_back);
+    zvp_ui_v2_subhead_create(s_disp.mon_picker,
+                             ZVP_TR("监看还原模式", "Monitor LUT Mode", "Chế độ LUT xem", "モニタLUTモード", "โหมด LUT จอ", "Mode LUT Monitor", "監看還原模式"),
+                             on_mon_picker_back_clicked, NULL,
+                             &s_disp.btn_mon_picker_back, NULL);
 
     const int mon_cols = 4;
     const int32_t mon_btn_w = 146;
-    const int32_t mon_btn_h = 96;
+    const int32_t mon_btn_h = 98;
     const int32_t mon_gap_x = 8;
-    const int32_t mon_gap_y = 12;
+    const int32_t mon_gap_y = 13;
     const int32_t mon_start_x = 16;
-    const int32_t mon_start_y = 84;
+    const int32_t mon_start_y = 58;
     for (int i = 0; i < ZVP_MON_PICKER_ITEMS; ++i) {
         int col = i % mon_cols;
         int row = i / mon_cols;
@@ -915,14 +887,21 @@ static void display_build(zvp_ui_t *ui, lv_obj_t *page)
         lv_obj_set_pos(b, mon_start_x + col * (mon_btn_w + mon_gap_x),
                        mon_start_y + row * (mon_btn_h + mon_gap_y));
         lv_obj_set_size(b, mon_btn_w, mon_btn_h);
-        zvp_ui_style_m1_mini_btn(b, ZVP_UI_TONE_NEUTRAL);
+        lv_obj_set_style_bg_color(b, ZVP_COLOR_M1_ROW_IDLE, 0);
+        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(b, 1, 0);
+        lv_obj_set_style_border_color(b, ZVP_COLOR_M1_BORDER, 0);
+        lv_obj_set_style_radius(b, 6, 0);
+        lv_obj_set_style_pad_all(b, 0, 0);
+        lv_obj_set_style_shadow_width(b, 0, 0);
+        lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+        zvp_ui_apply_focus_ring(b);
         lv_obj_add_event_cb(b, on_mon_picker_item_clicked, LV_EVENT_CLICKED,
                             (void *)(uintptr_t)i);
         const char *txt = (i == ZVP_MON_PICKER_FC_IDX)
                               ? ZVP_TR("伪色", "False Color", "Màu giả", "偽色", "สีหลอก", "False Color", "偽色")
                               : zvp_cal_monitor_label((uint8_t)i, true);
-        lv_obj_t *lbl = zvp_ui_make_label(b, txt,
-                                          &zvp_font_zh18, ZVP_COLOR_WHITE);
+        lv_obj_t *lbl = zvp_ui_make_label(b, txt, &zvp_font_zh18, ZVP_COLOR_WHITE);
         lv_obj_set_width(lbl, mon_btn_w - 10);
         lv_label_set_long_mode(lbl, LV_LABEL_LONG_CLIP);
         lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
@@ -930,6 +909,49 @@ static void display_build(zvp_ui_t *ui, lv_obj_t *page)
         s_disp.mon_picker_btns[i] = b;
         s_disp.mon_picker_lbls[i] = lbl;
     }
+#endif
+
+#if ZVP_FEAT_ASPECT
+    s_disp.sub_aspect = lv_obj_create(page);
+    lv_obj_set_pos(s_disp.sub_aspect, 0, 0);
+    lv_obj_set_size(s_disp.sub_aspect, ZVP_SCREEN_WIDTH, 397);
+    lv_obj_set_style_bg_color(s_disp.sub_aspect, ZVP_COLOR_M1_CANVAS, 0);
+    lv_obj_set_style_bg_opa(s_disp.sub_aspect, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_disp.sub_aspect, 0, 0);
+    lv_obj_set_style_radius(s_disp.sub_aspect, 0, 0);
+    lv_obj_set_style_pad_all(s_disp.sub_aspect, 0, 0);
+    lv_obj_clear_flag(s_disp.sub_aspect, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_disp.sub_aspect, LV_OBJ_FLAG_HIDDEN);
+
+    zvp_ui_v2_subhead_create(s_disp.sub_aspect,
+                             ZVP_TR("纵横比遮罩", "Aspect Ratio", "Tỷ lệ khung", "アスペクト枠", "กรอบสัดส่วน", "Rasio Aspek", "縱橫比遮罩"),
+                             on_asp_sub_back, NULL, &s_disp.btn_asp_back, NULL);
+    s_disp.asp_list = zvp_ui_v2_list_create(s_disp.sub_aspect, 0, 45, 640, 307, 7, true);
+    zvp_ui_v2_make_subrow(s_disp.asp_list,
+                          ZVP_TR("启用遮罩叠加", "Enable Mask Overlay", "Bật khung tỷ lệ", "枠表示有効", "เปิดกรอบภาพ", "Aktifkan Masker", "啟用遮罩疊加"),
+                          NULL, ZVP_UI_SUBROW_SWITCH, true,
+                          on_asp_sub_enable, NULL, NULL, &s_disp.asp_rows[0]);
+    zvp_ui_v2_make_subrow(s_disp.asp_list,
+                          ZVP_TR("画幅预设", "Preset Ratio", "Tỷ lệ", "比率", "อัตราส่วน", "Rasio Preset", "畫幅預設"),
+                          NULL, ZVP_UI_SUBROW_CYCLE, true,
+                          NULL, on_asp_sub_preset, NULL, &s_disp.asp_rows[1]);
+    zvp_ui_v2_make_subrow(s_disp.asp_list,
+                          ZVP_TR("遮罩样式", "Mask Style", "Kiểu viền", "枠スタイル", "สไตล์กรอบ", "Gaya Masker", "遮罩樣式"),
+                          NULL, ZVP_UI_SUBROW_CYCLE, true,
+                          NULL, on_asp_sub_style, NULL, &s_disp.asp_rows[2]);
+    zvp_ui_v2_make_subrow(s_disp.asp_list,
+                          ZVP_TR("构图辅助线", "Composition Guide", "Đường dẫn", "ガイド線", "เส้นไกด์", "Garis Panduan", "構圖輔助線"),
+                          NULL, ZVP_UI_SUBROW_CYCLE, true,
+                          NULL, on_asp_sub_guide, NULL, &s_disp.asp_rows[3]);
+    zvp_ui_v2_make_subrow(s_disp.asp_list,
+                          ZVP_TR("变形宽银幕基座", "Base Frame (PAR)", "Khung gốc", "ベース比", "ฐานสัดส่วน", "Bingkai Dasar", "變形寬銀幕基座"),
+                          NULL, ZVP_UI_SUBROW_CYCLE, true,
+                          NULL, on_asp_sub_par, NULL, &s_disp.asp_rows[4]);
+    zvp_ui_v2_make_subrow(s_disp.asp_list,
+                          ZVP_TR("打开实时预览工作台", "Open Live Workbench", "Mở bảng xem trước", "ライブ調整画面", "เปิดแผงปรับสด", "Buka Panel Langsung", "開啟即時預覽工作臺"),
+                          NULL, ZVP_UI_SUBROW_ACTION, true,
+                          on_asp_sub_open_wb, NULL, NULL, &s_disp.asp_rows[5]);
+    s_disp.asp_status_box = zvp_ui_v2_make_sub_status(s_disp.sub_aspect, &s_disp.asp_status_lbl);
 #endif
 
 #if ZVP_FEAT_POSE_GUIDE
@@ -1169,11 +1191,10 @@ static void display_build_layers(zvp_ui_t *ui, lv_obj_t *scr)
 
 static void display_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 {
-    if (!rt || !s_disp.bento_box) return;
+    if (!rt || !s_disp.list) return;
     (void)ui;
 
 #if ZVP_FEAT_COLOR_CAL
-    /* 1. 统计当前亮度档位已调项数 */
     int nz_cnt = 0;
     for (uint32_t i = 0u; i < ZVP_CAL_PARAM_COUNT; ++i) {
         if (rt->color_cal.params.vals[i] != 0) nz_cnt++;
@@ -1183,84 +1204,131 @@ static void display_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     const char *b_name = zvp_cal_bright_label(rt->color_cal.active_bright, true);
 #endif
 
-    /* Bento 首页卡片刷新（仅在 BENTO 页可见时更新，避免工作台拖拽无谓 snprintf） */
-    if (s_disp.mode == ZVP_DISP_MODE_BENTO) {
+    if (s_disp.mode == ZVP_DISP_MODE_LIST) {
 #if ZVP_FEAT_COLOR_CAL
-        char cal_desc[96];
-        snprintf(cal_desc, sizeof(cal_desc),
-                 ZVP_TR("档位: %s · %s\n微调 %d/8 项",
-                        "Br:%s · %s\n%d/8 tuned",
-                        "Sáng:%s · %s\n%d/8 mục",
-                        "明るさ:%s · %s\n調整 %d/8 項目",
-                        "สว่าง:%s · %s\nปรับ %d/8 ค่า", "Kr:%s · %s\n%d/8 diatur", "檔位: %s · %s\n微調 %d/8 項"),
+        char cal_sub[96];
+        snprintf(cal_sub, sizeof(cal_sub),
+                 ZVP_TR("档位: %s · %s · 微调 %d/8 项",
+                        "Tier %s · %s · %d/8 params tuned",
+                        "Sáng:%s · %s · %d/8 mục",
+                        "%s · %s · %d/8 項目",
+                        "สว่าง %s · %s · %d/8 ค่า", "Kr %s · %s · %d/8 diatur", "檔位: %s · %s · %d/8 項"),
                  b_name, p_name, nz_cnt);
-        zvp_ui_set_label_if_changed(s_disp.lbl_cal_desc, cal_desc);
-        zvp_ui_set_m1_card_active(s_disp.card_cal, rt->color_cal.enabled);
-        zvp_ui_set_mini_btn_tone(s_disp.btn_cal_badge,
-                                 rt->color_cal.enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
-        zvp_ui_set_label_if_changed(s_disp.lbl_cal_badge,
-                                    rt->color_cal.enabled ? ZVP_TR("开启", "ON", "Bật", "入", "เปิด", "ON", "開啟")
-                                                          : ZVP_TR("关闭", "OFF", "Tắt", "切", "ปิด", "OFF", "關閉"));
+        zvp_ui_v2_row_set(&s_disp.rows[ZVP_DISP_ROW_CAL], rt->color_cal.enabled, false,
+                          rt->color_cal.enabled ? ZVP_TR("开启", "ON", "Bật", "入", "เปิด", "ON", "開啟")
+                                                : ZVP_TR("关闭", "OFF", "Tắt", "切", "ปิด", "OFF", "關閉"),
+                          rt->color_cal.enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL,
+                          cal_sub);
+
+        bool mon_on = rt->color_cal.false_color ||
+                      (rt->color_cal.monitor_lut > ZVP_CAL_MON_OFF &&
+                       rt->color_cal.monitor_lut < ZVP_CAL_MON_COUNT);
+        const char *mon_txt = rt->color_cal.false_color
+            ? ZVP_TR("伪色", "False Color", "Màu giả", "偽色", "สีหลอก", "False Color", "偽色")
+            : zvp_cal_monitor_label(rt->color_cal.monitor_lut, false);
+        zvp_ui_v2_row_set(&s_disp.rows[ZVP_DISP_ROW_MON], mon_on, false,
+                          mon_txt, mon_on ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL, NULL);
 #endif
 
 #if ZVP_FEAT_ASPECT
         char asp_sum[96];
         bool asp_act = false;
         zvp_ui_aspect_format_summary(rt, asp_sum, sizeof(asp_sum), &asp_act);
-        zvp_ui_set_label_if_changed(s_disp.lbl_aspect_desc, asp_sum);
-        zvp_ui_set_m1_card_active(s_disp.card_aspect, asp_act);
-        zvp_ui_set_mini_btn_tone(s_disp.btn_aspect_badge,
-                                 asp_act ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_NEUTRAL);
-        zvp_ui_set_label_if_changed(s_disp.lbl_aspect_badge,
-                                    asp_act ? ZVP_TR("开启", "ON", "Bật", "入", "เปิด", "ON", "開啟")
-                                            : ZVP_TR("关闭", "OFF", "Tắt", "切", "ปิด", "OFF", "關閉"));
+        const zvp_aspect_preset_t *cur_p = zvp_aspect_get_current_preset(&rt->aspect);
+        zvp_ui_v2_row_set(&s_disp.rows[ZVP_DISP_ROW_ASPECT], asp_act, false,
+                          asp_act ? (cur_p ? cur_p->label : "ON")
+                                  : ZVP_TR("关闭", "OFF", "Tắt", "切", "ปิด", "OFF", "關閉"),
+                          asp_act ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL, asp_sum);
 #endif
 
 #if ZVP_FEAT_POSE_GUIDE
         char pose_sum[96];
         bool pose_act = false;
         zvp_ui_pose_format_summary(rt, pose_sum, sizeof(pose_sum), &pose_act);
-        zvp_ui_set_label_if_changed(s_disp.lbl_pose_desc, pose_sum);
-        zvp_ui_set_m1_card_active(s_disp.card_pose, pose_act);
-        zvp_ui_set_mini_btn_tone(s_disp.btn_pose_badge,
-                                 pose_act ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
-        zvp_ui_set_label_if_changed(s_disp.lbl_pose_badge,
-                                    pose_act ? ZVP_TR("开启", "ON", "Bật", "入", "เปิด", "ON", "開啟")
-                                             : ZVP_TR("关闭", "OFF", "Tắt", "切", "ปิด", "OFF", "關閉"));
+#if ZVP_FEAT_DOUBLE_EXP
+        bool pose_locked = zvp_dexp_is_active(&rt->dexp);
+#else
+        bool pose_locked = false;
 #endif
-
-#if ZVP_FEAT_COLOR_CAL
-        bool mon_on = rt->color_cal.false_color ||
-                      (rt->color_cal.monitor_lut > ZVP_CAL_MON_OFF &&
-                       rt->color_cal.monitor_lut < ZVP_CAL_MON_COUNT);
-        zvp_ui_set_m1_card_active(s_disp.card_monitor, mon_on);
-        if (rt->color_cal.false_color) {
-            zvp_ui_set_m1_badge(s_disp.badge_monitor, s_disp.lbl_monitor_badge,
-                                ZVP_TR("伪色", "False Color", "Màu giả", "偽色", "สีหลอก", "False Color", "偽色"),
-                                ZVP_UI_TONE_AMBER);
-        } else {
-            zvp_ui_set_m1_badge(s_disp.badge_monitor, s_disp.lbl_monitor_badge,
-                                zvp_cal_monitor_label(rt->color_cal.monitor_lut, false),
-                                mon_on ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_NEUTRAL);
-        }
+        zvp_ui_v2_row_set(&s_disp.rows[ZVP_DISP_ROW_POSE], pose_act, pose_locked,
+                          pose_locked ? ZVP_TR("锁定", "Locked", "Khóa", "ロック", "ล็อก", "Terkunci", "鎖定")
+                                      : (pose_act ? ZVP_TR("开启", "ON", "Bật", "入", "เปิด", "ON", "開啟")
+                                                  : ZVP_TR("关闭", "OFF", "Tắt", "切", "ปิด", "OFF", "關閉")),
+                          pose_act ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL,
+                          pose_locked ? ZVP_TR("已锁定: 双重曝光运行中", "Locked: Double Exposure active", "Khóa: Phơi kép đang bật", "二重露光中のためロック", "ล็อก: ภาพซ้อนทำงานอยู่", "Terkunci: Eksposur Ganda aktif", "已鎖定: 雙重曝光執行中")
+                                      : pose_sum);
 #endif
 
 #if ZVP_FEAT_PALETTE
-        zvp_ui_set_m1_card_active(s_disp.card_palette, rt->palette.enabled);
-        zvp_ui_set_m1_badge(s_disp.badge_palette, s_disp.lbl_palette_badge,
-                            rt->palette.enabled ? ZVP_TR("已开启", "ON", "Bật", "有効", "เปิด", "ON", "已開啟")
-                                                : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"),
-                            rt->palette.enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
+        zvp_ui_v2_row_set(&s_disp.rows[ZVP_DISP_ROW_PALETTE], rt->palette.enabled, false,
+                          NULL, ZVP_UI_TONE_NEUTRAL, NULL);
 #endif
 
 #if ZVP_FEAT_PB_FOCUS
-        zvp_ui_set_m1_card_active(s_disp.card_pbfocus, rt->pb_focus_enabled);
-        zvp_ui_set_m1_badge(s_disp.badge_pbfocus, s_disp.lbl_pbfocus_badge,
-                            rt->pb_focus_enabled ? ZVP_TR("已开启", "ON", "Bật", "有効", "เปิด", "ON", "已開啟")
-                                                 : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"),
-                            rt->pb_focus_enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
+        zvp_ui_v2_row_set(&s_disp.rows[ZVP_DISP_ROW_PBFOCUS], rt->pb_focus_enabled, false,
+                          NULL, ZVP_UI_TONE_NEUTRAL, NULL);
 #endif
     }
+
+#if ZVP_FEAT_COLOR_CAL
+    if (s_disp.mode == ZVP_DISP_MODE_CAL_SUB) {
+        zvp_ui_v2_subrow_set(&s_disp.cal_rows[0], rt->color_cal.enabled, false,
+                             NULL, ZVP_UI_TONE_NEUTRAL, NULL);
+        zvp_ui_v2_subrow_set(&s_disp.cal_rows[1], rt->color_cal.enabled, false,
+                             p_name, rt->color_cal.enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL, NULL);
+        zvp_ui_v2_subrow_set(&s_disp.cal_rows[2], false, false,
+                             b_name, ZVP_UI_TONE_NEUTRAL, NULL);
+        zvp_ui_v2_subrow_set(&s_disp.cal_rows[3], false, false,
+                             ZVP_TR("工作台", "Open", "Mở", "開く", "เปิด", "Buka", "工作臺"),
+                             ZVP_UI_TONE_AMBER, NULL);
+        zvp_ui_v2_subrow_set(&s_disp.cal_rows[4], false, false,
+                             ZVP_TR("重置", "Reset", "Đặt lại", "初期化", "รีเซ็ต", "Reset", "重置"),
+                             (nz_cnt > 0) ? ZVP_UI_TONE_RED : ZVP_UI_TONE_NEUTRAL, NULL);
+        char st[96];
+        snprintf(st, sizeof(st),
+                 rt->color_cal.enabled ? "Active: %s · %s · %d/8 tuned" : "OFF · %s · %s",
+                 b_name, p_name, nz_cnt);
+        zvp_ui_v2_set_sub_status(s_disp.cal_status_box, s_disp.cal_status_lbl, st,
+                                 rt->color_cal.enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
+    }
+
+    if (s_disp.mode == ZVP_DISP_MODE_MON_PICKER && s_disp.mon_picker) {
+        uint8_t cur_mon = (rt->color_cal.monitor_lut < ZVP_CAL_MON_COUNT)
+                              ? rt->color_cal.monitor_lut
+                              : (uint8_t)ZVP_CAL_MON_OFF;
+        for (uint8_t i = 0u; i < ZVP_CAL_MON_COUNT; ++i) {
+            zvp_ui_v2_style_grid_btn(s_disp.mon_picker_btns[i], s_disp.mon_picker_lbls[i],
+                                     i == cur_mon, false);
+        }
+        zvp_ui_v2_style_grid_btn(s_disp.mon_picker_btns[ZVP_MON_PICKER_FC_IDX],
+                                 s_disp.mon_picker_lbls[ZVP_MON_PICKER_FC_IDX],
+                                 rt->color_cal.false_color, false);
+    }
+#endif
+
+#if ZVP_FEAT_ASPECT
+    if (s_disp.mode == ZVP_DISP_MODE_ASPECT_SUB) {
+        const zvp_aspect_preset_t *cur_p = zvp_aspect_get_current_preset(&rt->aspect);
+        const char *r_lbl = cur_p ? cur_p->label : "--";
+        const char *s_lbl = zvp_aspect_style_name(rt->aspect.style);
+        const char *g_lbl = zvp_aspect_guide_name(rt->aspect.guide);
+        const char *p_lbl = zvp_aspect_par_mode_name(rt->aspect.par_mode);
+        zvp_ui_v2_subrow_set(&s_disp.asp_rows[0], rt->aspect.enabled, false, NULL, ZVP_UI_TONE_NEUTRAL, NULL);
+        zvp_ui_v2_subrow_set(&s_disp.asp_rows[1], rt->aspect.enabled, false, r_lbl,
+                             rt->aspect.enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL, NULL);
+        zvp_ui_v2_subrow_set(&s_disp.asp_rows[2], false, false, s_lbl, ZVP_UI_TONE_NEUTRAL, NULL);
+        zvp_ui_v2_subrow_set(&s_disp.asp_rows[3], false, false, g_lbl, ZVP_UI_TONE_NEUTRAL, NULL);
+        zvp_ui_v2_subrow_set(&s_disp.asp_rows[4], false, false, p_lbl, ZVP_UI_TONE_NEUTRAL, NULL);
+        zvp_ui_v2_subrow_set(&s_disp.asp_rows[5], false, false,
+                             ZVP_TR("工作台", "Open", "Mở", "開く", "เปิด", "Buka", "工作臺"),
+                             ZVP_UI_TONE_AMBER, NULL);
+        char st[96];
+        snprintf(st, sizeof(st), "%s: %s · %s · %s · %s",
+                 rt->aspect.enabled ? "Active" : "OFF", r_lbl, s_lbl, g_lbl, p_lbl);
+        zvp_ui_v2_set_sub_status(s_disp.asp_status_box, s_disp.asp_status_lbl, st,
+                                 rt->aspect.enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
+    }
+#endif
 
 #if ZVP_FEAT_COLOR_CAL
     /* 2. 屏幕校色工作台刷新（仅在 CAL_LIVE 态更新，且全部走差量设值） */
@@ -1354,19 +1422,7 @@ static void display_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         }
     }
 
-    /* 4. 监看还原模式选择器高亮当前模式与伪色开关状态 */
-    if (s_disp.mon_picker) {
-        uint8_t cur_mon = (rt->color_cal.monitor_lut < ZVP_CAL_MON_COUNT)
-                              ? rt->color_cal.monitor_lut
-                              : (uint8_t)ZVP_CAL_MON_OFF;
-        for (uint8_t i = 0u; i < ZVP_CAL_MON_COUNT; ++i) {
-            zvp_ui_set_mini_btn_tone(s_disp.mon_picker_btns[i],
-                                     (i == cur_mon) ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_NEUTRAL);
-        }
-        zvp_ui_set_mini_btn_tone(s_disp.mon_picker_btns[ZVP_MON_PICKER_FC_IDX],
-                                 rt->color_cal.false_color ? ZVP_UI_TONE_AMBER
-                                                           : ZVP_UI_TONE_NEUTRAL);
-    }
+    /* 4. 监看还原模式选择器：统一在上面的 LIST/MON_PICKER 刷新 */
 #endif /* ZVP_FEAT_COLOR_CAL */
 
     /* 3. 纵横比工作台与姿势引导浮窗栏刷新 */
@@ -1395,6 +1451,9 @@ static void display_sync_overlay(zvp_ui_t *ui, const zvp_runtime_t *rt)
 static lv_obj_t *display_initial_focus(void)
 {
 #if ZVP_FEAT_COLOR_CAL
+    if (s_disp.mode == ZVP_DISP_MODE_CAL_SUB) {
+        return s_disp.cal_rows[0].row;
+    }
     if (s_disp.mode == ZVP_DISP_MODE_CAL_LIVE) {
         return s_disp.param_btns[s_disp.sel_param];
     }
@@ -1405,6 +1464,9 @@ static lv_obj_t *display_initial_focus(void)
     }
 #endif
 #if ZVP_FEAT_ASPECT
+    if (s_disp.mode == ZVP_DISP_MODE_ASPECT_SUB) {
+        return s_disp.asp_rows[0].row;
+    }
     if (s_disp.mode == ZVP_DISP_MODE_ASPECT_LIVE) {
         return zvp_ui_aspect_workbench_initial_focus();
     }
@@ -1598,110 +1660,28 @@ static bool cal_workbench_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_m
 }
 #endif /* ZVP_FEAT_COLOR_CAL */
 
-#if ZVP_FEAT_COLOR_CAL
-static bool mon_picker_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
-{
-    lv_obj_t *cur = ui->focused_obj;
-    if (cur == s_disp.btn_mon_picker_back) {
-        if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_LEFT)) {
-            display_enter_mode(ui, ZVP_DISP_MODE_BENTO);
-            return true;
-        }
-        if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) {
-            int idx = (s_disp.mon_picker_sel >= 0 && s_disp.mon_picker_sel < (int)ZVP_CAL_MON_COUNT)
-                          ? s_disp.mon_picker_sel : 0;
-            zvp_ui_set_focus_obj(ui, s_disp.mon_picker_btns[idx]);
-            return true;
-        }
-        return true;
-    }
-
-    int idx = -1;
-    for (int i = 0; i < ZVP_MON_PICKER_ITEMS; ++i) {
-        if (cur == s_disp.mon_picker_btns[i]) {
-            idx = i;
-            break;
-        }
-    }
-    if (idx < 0) idx = 0;
-    const int cols = 4;
-
-    if (act_mask & ZVP_ACT_NAV_ENTER) {
-        if (rt) {
-            if (idx == ZVP_MON_PICKER_FC_IDX) {
-                bool next = !rt->color_cal.false_color;
-                (void)zvp_color_cal_set_false_color(&rt->color_cal, next, true,
-                                                    zvp_monotonic_ms());
-                zvp_logf("[cal] false_color -> %d (%s)", next ? 1 : 0, next ? "on" : "off");
-            } else {
-                (void)zvp_color_cal_set_monitor_lut(&rt->color_cal, (uint8_t)idx, true,
-                                                    zvp_monotonic_ms());
-                zvp_logf("[cal] monitor_lut -> %d (%s)", idx,
-                         zvp_cal_monitor_label((uint8_t)idx, true));
-            }
-        }
-        display_enter_mode(ui, ZVP_DISP_MODE_BENTO);
-        return true;
-    }
-    if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) {
-        if (act_mask & ZVP_ACT_DIAL_PREV) {
-            idx = (idx - 1 + ZVP_MON_PICKER_ITEMS) % ZVP_MON_PICKER_ITEMS;
-            s_disp.mon_picker_sel = idx;
-            zvp_ui_set_focus_obj(ui, s_disp.mon_picker_btns[idx]);
-        } else if (idx % cols == 0) {
-            zvp_ui_set_focus_obj(ui, s_disp.btn_mon_picker_back);
-        } else {
-            idx--;
-            s_disp.mon_picker_sel = idx;
-            zvp_ui_set_focus_obj(ui, s_disp.mon_picker_btns[idx]);
-        }
-        return true;
-    }
-    if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) {
-        if (act_mask & ZVP_ACT_DIAL_NEXT) {
-            idx = (idx + 1) % ZVP_MON_PICKER_ITEMS;
-            s_disp.mon_picker_sel = idx;
-            zvp_ui_set_focus_obj(ui, s_disp.mon_picker_btns[idx]);
-        } else if (idx % cols != cols - 1 && idx != ZVP_MON_PICKER_ITEMS - 1) {
-            idx++;
-            s_disp.mon_picker_sel = idx;
-            zvp_ui_set_focus_obj(ui, s_disp.mon_picker_btns[idx]);
-        }
-        return true;
-    }
-    if (act_mask & ZVP_ACT_NAV_UP) {
-        if (idx < cols) {
-            zvp_ui_set_focus_obj(ui, s_disp.btn_mon_picker_back);
-        } else {
-            idx -= cols;
-            s_disp.mon_picker_sel = idx;
-            zvp_ui_set_focus_obj(ui, s_disp.mon_picker_btns[idx]);
-        }
-        return true;
-    }
-    if (act_mask & ZVP_ACT_NAV_DOWN) {
-        if (idx + cols < ZVP_MON_PICKER_ITEMS) {
-            idx += cols;
-            s_disp.mon_picker_sel = idx;
-            zvp_ui_set_focus_obj(ui, s_disp.mon_picker_btns[idx]);
-        }
-        return true;
-    }
-    return true;
-}
-#endif
 
 static bool display_handle_modal_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
 {
 #if ZVP_FEAT_COLOR_CAL
+    if (s_disp.mode == ZVP_DISP_MODE_CAL_SUB) {
+        return zvp_ui_v2_sub_on_key(ui, s_disp.btn_cal_back, s_disp.cal_rows, 5,
+                                    act_mask, display_exit_workbench);
+    }
     if (s_disp.mode == ZVP_DISP_MODE_CAL_LIVE) {
         return cal_workbench_on_key(ui, rt, act_mask);
     }
     if (s_disp.mode == ZVP_DISP_MODE_MON_PICKER) {
-        return mon_picker_on_key(ui, rt, act_mask);
+        return zvp_ui_v2_grid_on_key(ui, s_disp.btn_mon_picker_back,
+                                     s_disp.mon_picker_btns, ZVP_MON_PICKER_ITEMS, 4,
+                                     act_mask, display_exit_workbench);
     }
 #endif
 #if ZVP_FEAT_ASPECT
+    if (s_disp.mode == ZVP_DISP_MODE_ASPECT_SUB) {
+        return zvp_ui_v2_sub_on_key(ui, s_disp.btn_asp_back, s_disp.asp_rows, 6,
+                                    act_mask, display_exit_workbench);
+    }
     if (s_disp.mode == ZVP_DISP_MODE_ASPECT_LIVE) {
         return zvp_ui_aspect_workbench_on_key(ui, rt, act_mask);
     }
@@ -1717,101 +1697,10 @@ static bool display_handle_modal_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t a
     return false;
 }
 
-static void display_trigger_card(zvp_ui_t *ui, zvp_runtime_t *rt, lv_obj_t *card)
-{
-    (void)ui;
-    (void)rt;
-    if (!card) return;
-#if ZVP_FEAT_COLOR_CAL
-    if (card == s_disp.card_cal) {
-        display_enter_mode(ui, ZVP_DISP_MODE_CAL_LIVE);
-        return;
-    }
-    if (card == s_disp.card_monitor) {
-        display_enter_mode(ui, ZVP_DISP_MODE_MON_PICKER);
-        return;
-    }
-#endif
-#if ZVP_FEAT_ASPECT
-    if (card == s_disp.card_aspect) {
-        display_enter_mode(ui, ZVP_DISP_MODE_ASPECT_LIVE);
-        return;
-    }
-#endif
-#if ZVP_FEAT_POSE_GUIDE
-    if (card == s_disp.card_pose) {
-        display_enter_mode(ui, ZVP_DISP_MODE_POSE_SUB);
-        return;
-    }
-#endif
-#if ZVP_FEAT_PALETTE
-    if (card == s_disp.card_palette) {
-        zvp_ui_toggle_palette(ui, "display_bento_key");
-        return;
-    }
-#endif
-#if ZVP_FEAT_PB_FOCUS
-    if (card == s_disp.card_pbfocus) {
-        on_card_pbfocus_clicked(NULL);
-        return;
-    }
-#endif
-}
-
 static bool display_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
 {
-    lv_obj_t *cur = ui->focused_obj;
-
-    for (int i = 0; i < s_disp.top_cnt; ++i) {
-        if (cur == s_disp.top_cards[i]) {
-            if (act_mask & ZVP_ACT_NAV_UP) {
-                zvp_ui_shell_focus_active_tab(ui);
-            } else if (act_mask & ZVP_ACT_DIAL_PREV) {
-                if (i == 0) zvp_ui_shell_focus_active_tab(ui);
-                else zvp_ui_set_focus_obj(ui, s_disp.top_cards[i - 1]);
-            } else if (act_mask & ZVP_ACT_NAV_LEFT) {
-                if (i > 0) zvp_ui_set_focus_obj(ui, s_disp.top_cards[i - 1]);
-            } else if (act_mask & ZVP_ACT_NAV_RIGHT) {
-                if (i + 1 < s_disp.top_cnt) zvp_ui_set_focus_obj(ui, s_disp.top_cards[i + 1]);
-            } else if (act_mask & ZVP_ACT_DIAL_NEXT) {
-                if (i + 1 < s_disp.top_cnt) zvp_ui_set_focus_obj(ui, s_disp.top_cards[i + 1]);
-                else if (s_disp.bot_cnt > 0) zvp_ui_set_focus_obj(ui, s_disp.bot_cards[0]);
-            } else if (act_mask & ZVP_ACT_NAV_DOWN) {
-                if (s_disp.bot_cnt > 0) {
-                    int dst = (s_disp.top_cnt == 2 && s_disp.bot_cnt == 3 && i == 1)
-                                  ? 2
-                                  : ((i < s_disp.bot_cnt) ? i : (s_disp.bot_cnt - 1));
-                    zvp_ui_set_focus_obj(ui, s_disp.bot_cards[dst]);
-                }
-            } else if (act_mask & ZVP_ACT_NAV_ENTER) {
-                display_trigger_card(ui, rt, s_disp.top_cards[i]);
-            }
-            return true;
-        }
-    }
-
-    for (int i = 0; i < s_disp.bot_cnt; ++i) {
-        if (cur == s_disp.bot_cards[i]) {
-            if (act_mask & ZVP_ACT_NAV_UP) {
-                if (s_disp.top_cnt > 0) {
-                    int up_i = (i < s_disp.top_cnt) ? i : (s_disp.top_cnt - 1);
-                    zvp_ui_set_focus_obj(ui, s_disp.top_cards[up_i]);
-                } else {
-                    zvp_ui_shell_focus_active_tab(ui);
-                }
-            } else if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_DIAL_PREV)) {
-                if (i > 0) zvp_ui_set_focus_obj(ui, s_disp.bot_cards[i - 1]);
-                else if (s_disp.top_cnt > 0) zvp_ui_set_focus_obj(ui, s_disp.top_cards[s_disp.top_cnt - 1]);
-                else zvp_ui_shell_focus_active_tab(ui);
-            } else if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_DIAL_NEXT)) {
-                if (i + 1 < s_disp.bot_cnt) zvp_ui_set_focus_obj(ui, s_disp.bot_cards[i + 1]);
-            } else if (act_mask & ZVP_ACT_NAV_ENTER) {
-                display_trigger_card(ui, rt, s_disp.bot_cards[i]);
-            }
-            return true;
-        }
-    }
-    return false;
+    (void)rt;
+    return zvp_ui_v2_list_on_key(ui, s_disp.rows, (int)ZVP_DISP_ROW_COUNT, act_mask);
 }
 
 static void display_on_leave(zvp_ui_t *ui, zvp_runtime_t *rt)
@@ -1823,8 +1712,8 @@ static void display_on_leave(zvp_ui_t *ui, zvp_runtime_t *rt)
     s_disp.open_drawer = 0u;
     s_disp.peeking = false;
 #endif
-    if (s_disp.mode != ZVP_DISP_MODE_BENTO) {
-        display_enter_mode(ui, ZVP_DISP_MODE_BENTO);
+    if (s_disp.mode != ZVP_DISP_MODE_LIST) {
+        display_enter_mode(ui, ZVP_DISP_MODE_LIST);
     } else {
         sync_cal_layers_visibility(rt);
     }
@@ -1832,7 +1721,7 @@ static void display_on_leave(zvp_ui_t *ui, zvp_runtime_t *rt)
 
 static void display_reset_state(void)
 {
-    s_disp.mode = ZVP_DISP_MODE_BENTO;
+    s_disp.mode = ZVP_DISP_MODE_LIST;
 #if ZVP_FEAT_COLOR_CAL
     s_disp.open_drawer = 0u;
     s_disp.peeking = false;

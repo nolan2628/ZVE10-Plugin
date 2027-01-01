@@ -223,14 +223,22 @@ void zvp_key_remap_set_combo_act(zvp_key_remap_cfg_t *cfg, zvp_remap_combo_t com
     cfg->combo_acts[combo] = act;
 }
 
+static void apply_result_act(const zvp_key_remap_cfg_t *cfg, uint16_t act,
+                             zvp_remap_result_t *out)
+{
+    out->act_mask       = zvp_ract_plugin_mask(act);
+    out->replay_keycode = stock_replay_keycode(cfg, act);
+    out->toggle_false_color = (ZVP_RACT_KIND(act) == ZVP_RKIND_PLUGIN &&
+                               ZVP_RACT_VAL(act) == (uint16_t)ZVP_RPF_FALSE_COLOR);
+}
+
 bool zvp_key_remap_combo_evaluate_cfg(const zvp_key_remap_cfg_t *cfg, uint16_t act,
                                       zvp_remap_result_t *out)
 {
     if (!out) return false;
     memset(out, 0, sizeof(*out));
     if (act == ZVP_RACT_DEFAULT) return false;
-    out->act_mask       = zvp_ract_plugin_mask(act);
-    out->replay_keycode = stock_replay_keycode(cfg, act);
+    apply_result_act(cfg, act, out);
     out->consumed       = true;
     return true;
 }
@@ -448,12 +456,10 @@ bool zvp_key_remap_process(zvp_key_remap_state_t *state,
         if (!*fired && (now_ms - *press_ms) >= long_press_ms) {
             *fired = true;
             if (zvp_ract_is_active(long_act)) {
-                out->act_mask       = zvp_ract_plugin_mask(long_act);
-                out->replay_keycode = stock_replay_keycode(cfg, long_act);
+                apply_result_act(cfg, long_act, out);
             } else if (zvp_ract_is_active(short_act)) {
                 /* 长按未配置：按住跨阈值时等同短按功能，避免按住时没反应 */
-                out->act_mask       = zvp_ract_plugin_mask(short_act);
-                out->replay_keycode = stock_replay_keycode(cfg, short_act);
+                apply_result_act(cfg, short_act, out);
             }
             out->consumed = true;
             return true;
@@ -479,27 +485,23 @@ bool zvp_key_remap_process(zvp_key_remap_state_t *state,
     if (combo_fn) {
         /* 组合键模式下 Fn 松手（未触发组合键）：触发自定义短按，否则由调用方回放原 Fn */
         if (zvp_ract_is_active(short_act)) {
-            out->act_mask       = zvp_ract_plugin_mask(short_act);
-            out->replay_keycode = stock_replay_keycode(cfg, short_act);
+            apply_result_act(cfg, short_act, out);
         }
         return true;
     }
     if (held >= long_press_ms) {
         /* 松手时才刚过阈值：优先长按，未配置长按则回落短按（避免按住时无反应） */
         if (zvp_ract_is_active(long_act)) {
-            out->act_mask       = zvp_ract_plugin_mask(long_act);
-            out->replay_keycode = stock_replay_keycode(cfg, long_act);
+            apply_result_act(cfg, long_act, out);
         } else if (zvp_ract_is_active(short_act)) {
-            out->act_mask       = zvp_ract_plugin_mask(short_act);
-            out->replay_keycode = stock_replay_keycode(cfg, short_act);
+            apply_result_act(cfg, short_act, out);
         }
         return true;
     }
     /* 短按：仅菜单呼出键占用短按槽位或旧测试构造时生效；普通按键已取消短按自定义，
      * 未配置短按时回放原按键事件以恢复原厂短按行为 */
     if (zvp_ract_is_active(short_act)) {
-        out->act_mask       = zvp_ract_plugin_mask(short_act);
-        out->replay_keycode = stock_replay_keycode(cfg, short_act);
+        apply_result_act(cfg, short_act, out);
     } else {
         out->replay_original = true;
     }
@@ -569,6 +571,7 @@ const char *zvp_plugin_func_label(zvp_remap_plugin_func_t func, int lang)
     case ZVP_RPF_TOGGLE_POSE_GUIDE: return pick_lang(lang,"开关姿势引导","Toggle pose","Bật/tắt pose","ポーズ切替","สลับไกด์ท่า","Alih Pose");
     case ZVP_RPF_MODE_DIAL:         return pick_lang(lang,"虚拟模式转盘","Virtual Mode Dial","Vòng xoay chế độ ảo","仮想モードダイヤル","แป้นหมุนโหมดเสมือน","Dial Mode Virtual");
     case ZVP_RPF_CLOSE_MENU:        return pick_lang(lang,"关闭菜单","Close menu","Đóng menu","メニュー閉じる","ปิดเมนู","Tutup Menu");
+    case ZVP_RPF_FALSE_COLOR:       return pick_lang(lang,"伪色","False Color","Màu giả","偽色","สีหลอก","False Color");
     default:                        return "?";
     }
 }

@@ -124,6 +124,8 @@ int zvp_bridge_restore_movie_rec_snapshot(void);
 int zvp_bridge_movie_rec_recover_boot(void);
 /* 巡检当前机身原厂录像规格是否与已启用的 hires/OpenGate 不兼容：1=明确不兼容，0=兼容或无法判断 */
 int zvp_bridge_movie_spec_incompatible(uint8_t hires_mode, uint8_t og_mode);
+/* 查询当前是否明确处于拍照/非录像拍摄态（录像中恒返回 false，避免运行中误撤位点） */
+bool zvp_bridge_is_photo_or_non_movie(bool *out_known);
 /* 用户手动改回原厂 4K/HD 后紧急退出 OpenGate 时丢弃旧快照，避免下次开机把用户选择还原掉 */
 void zvp_bridge_drop_movie_rec_snapshot(void);
 int zvp_bridge_init_opengate_ops(zvp_opengate_platform_ops_t *out_ops);
@@ -144,6 +146,13 @@ bool zvp_bridge_read_lens_focus_state(uint32_t *out_focal_x10,
                                       bool *out_mf_bar_valid,
                                       int32_t *out_mf_bar_val);
 int zvp_bridge_focus_drive_step(bool near_to_far, int drive_speed, int *out_native_rc);
+bool zvp_bridge_read_zoom_state(bool *out_mode_valid,
+                                uint8_t *out_mode,
+                                bool *out_mag_valid,
+                                int32_t *out_mag_x100,
+                                bool *out_dgtl_area);
+int zvp_bridge_set_zoom_range_mode(uint8_t range_mode);
+int zvp_bridge_zoom_drive_step(uint8_t dir, int drive_speed, int *out_native_rc);
 #endif
 #if ZVP_FEAT_ZOOM_LEVER
 typedef struct zvp_runtime zvp_runtime_t;
@@ -151,6 +160,11 @@ void zvp_rack_set_point(zvp_runtime_t *rt, bool is_b);
 void zvp_rack_trigger_pull(zvp_runtime_t *rt, uint8_t target);
 void zvp_rack_stop(zvp_runtime_t *rt, uint8_t reason_state);
 void zvp_rack_cycle_speed(zvp_runtime_t *rt);
+void zvp_abz_set_point(zvp_runtime_t *rt, bool is_b);
+void zvp_abz_trigger_pull(zvp_runtime_t *rt, uint8_t target);
+void zvp_abz_stop(zvp_runtime_t *rt, uint8_t reason_state);
+void zvp_abz_cycle_speed(zvp_runtime_t *rt);
+void zvp_abz_cycle_mode(zvp_runtime_t *rt);
 #endif
 #if ZVP_FEAT_FILM_BRACKET
 int zvp_bridge_init_fbracket_ops(zvp_fbrk_platform_ops_t *out_ops);
@@ -221,6 +235,15 @@ typedef struct zvp_wb_state {
 } zvp_wb_state_t;
 
 bool zvp_bridge_wb_read(zvp_wb_state_t *out);
+
+typedef struct zvp_footer_telemetry {
+    char shutter[16];
+    char aperture[16];
+    char iso[16];
+    char wb[16];
+} zvp_footer_telemetry_t;
+
+void zvp_bridge_read_footer_telemetry(zvp_footer_telemetry_t *out);
 void zvp_bridge_read_shoot_state(zvp_shoot_state_t *out);
 bool zvp_runtime_should_handle_native_touch(void);
 void zvp_bridge_cleanup_internal_drive_b(void);
@@ -309,6 +332,12 @@ void zvp_lvgl_port_push_key(zvp_lvgl_port_t *port, uint32_t lv_key);
 #define ZVP_RACK_HUD_W     440
 #define ZVP_RACK_HUD_H     86
 
+/* A-B 自动变焦拍摄浮窗（底部大触控工作条，避让 y=428..479 原厂参数栏，共用 extra_floats[3] 热区） */
+#define ZVP_ABZ_HUD_X      16
+#define ZVP_ABZ_HUD_Y      266
+#define ZVP_ABZ_HUD_W      608
+#define ZVP_ABZ_HUD_H      156
+
 /* 姿势引导主拍摄界面上下双浮窗栏（避让 y=428..479 原厂底栏，中间 y=46..381 透传取景触控） */
 #define ZVP_POSE_TOP_BAR_X 0
 #define ZVP_POSE_TOP_BAR_Y 0
@@ -355,12 +384,15 @@ typedef struct zvp_ui {
 
     lv_obj_t *scr;
     lv_obj_t *m1_shell;
+    lv_obj_t *m1_header;
     lv_obj_t *m1_topbar;
     lv_obj_t *tab_btns[ZVP_PAGE_COUNT];
     lv_obj_t *tab_lbls[ZVP_PAGE_COUNT];
     lv_obj_t *tab_inds[ZVP_PAGE_COUNT];
     lv_obj_t *btn_close_pill;
     lv_obj_t *m1_body;
+    lv_obj_t *m1_footer;
+    lv_obj_t *footer_vals[4];
     lv_obj_t *pages[ZVP_PAGE_COUNT];
 
 #if ZVP_FEAT_ZOOM_LEVER
@@ -518,6 +550,12 @@ typedef struct zvp_runtime {
     /* 高采 / OpenGate 试运行熔断标志：写入高风险位点前落盘，稳定 10s 或正常关机后清除 (Issue #47) */
     bool     hires_trial_armed;
     uint64_t hires_trial_armed_ms;
+    /* 拍照模式自动挂起保护：OpenGate / 4:2:2 仅在录像态挂载硬件位点，切到拍照模式自动回退原厂 */
+    bool                hires_photo_suspended;
+    zvp_hires_mode_t    hires_suspended_mode;
+    zvp_opengate_mode_t og_suspended_mode;
+    uint64_t            hires_movie_ready_since_ms;
+    uint8_t             hires_photo_seen_streak;
 #endif
 #if ZVP_FEAT_SAFETY_SHUTTER
     zvp_safety_shutter_ctx_t safety;
@@ -700,6 +738,37 @@ typedef struct zvp_runtime {
     uint64_t rack_last_drive_ms;
     uint64_t rack_last_poll_ms;
     uint64_t rack_msg_until_ms;
+    /* A-B 可编程自动变焦状态（仅 worker/UI 主线程读写） */
+    bool     abz_hud_visible;
+    bool     abz_a_valid;
+    bool     abz_b_valid;
+    int32_t  abz_a_mag;        /* magnification * 100 (e.g. 100 = 1.0x, 200 = 2.0x) */
+    int32_t  abz_b_mag;
+    bool     abz_running;
+    uint8_t  abz_target;       /* 0=无, 1=拉向 A, 2=拉向 B */
+    uint8_t  abz_last_target;  /* 最近一次变焦目标 (1=A, 2=B) */
+    uint8_t  abz_last_dir;     /* 0=无, 1=Tele(+), 2=Wide(-) */
+    uint8_t  abz_speed;        /* 0..4 (Slowest..Fastest) */
+    uint8_t  abz_mode;         /* 0=Optical, 1=ClearImage, 2=Digital */
+    uint8_t  abz_state;        /* 0=idle, 1=running, 2=done, 3=opt_na, 4=no_zoom, 5=limit, 6=err, 7=need_ab */
+    int      abz_err;
+    bool     abz_dir_inverted; /* 运行期自校验若 Tele/Wide 方向反转则自动翻转并停机纠偏 */
+    uint8_t  abz_opp_cnt;
+    uint8_t  abz_stall_cnt;
+    uint32_t abz_steps;
+    int32_t  abz_start_mag;
+    int32_t  abz_last_mag;
+    int32_t  abz_live_mag;
+    uint8_t  abz_live_mode;
+    bool     abz_live_mag_valid;
+    bool     abz_live_dgtl_area;
+    bool     abz_live_mode_valid;
+    bool     abz_post_pending;
+    uint64_t abz_start_ms;
+    uint64_t abz_last_move_ms;
+    uint64_t abz_last_drive_ms;
+    uint64_t abz_last_poll_ms;
+    uint64_t abz_msg_until_ms;
 #endif
     zvp_zoom_bk_state_t zoom_bk;
     zvp_native_bridge_t bridge;
@@ -726,6 +795,7 @@ void zvp_runtime_reset_prefs(void);
 #if ZVP_FEAT_HIRES
 void zvp_runtime_arm_hires_trial(uint64_t now_ms);
 void zvp_runtime_clear_hires_trial(const char *reason);
+void zvp_runtime_suspend_hires_on_power(void);
 #endif
 int  zvp_runtime_full_reset_cb(void *user_data);
 int  zvp_runtime_sync_zoom_backup(void);

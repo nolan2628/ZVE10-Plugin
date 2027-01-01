@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "zvp_pb_focus.h"
 
 #include <stdio.h>

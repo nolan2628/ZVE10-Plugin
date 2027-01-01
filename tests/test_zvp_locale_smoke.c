@@ -149,6 +149,10 @@ int main(void)
     lops.legacy_v1_bundle_data = g_zvp_zplook_legacy_v1_blob;
     lops.legacy_v1_bundle_len = G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE;
 #endif
+#if ZVP_FEAT_LUT_ARRI_LOGC
+    lops.arri_logc_bundle_data = g_zvp_zplook_arri_logc_blob;
+    lops.arri_logc_bundle_len = G_ZVP_ZPLOOK_ARRI_LOGC_BLOB_SIZE;
+#endif
     zvp_lut_init(&lut, &lops);
     assert(strcmp(lut.look_names[0],
                   ZVP_TR("", "Filter OFF (Stock)", "Tắt lọc (màu gốc)",

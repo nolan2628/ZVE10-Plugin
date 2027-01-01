@@ -71,12 +71,14 @@ typedef struct zvp_beauty_ui_ctx {
     beauty_fc_cell_t fc_cells[ZVP_FC_PARAM_COUNT];
 
     lv_obj_t        *grid_pr;
+    lv_obj_t        *pr_cards[ZVP_PR_PARAM_COUNT];
     lv_obj_t        *pr_sliders[ZVP_PR_PARAM_COUNT];
     lv_obj_t        *pr_vals[ZVP_PR_PARAM_COUNT];
     lv_obj_t        *lbl_pr_status;
 
     int              active_tab;     /* 0=FC调参, 1=修图调参 */
     int              editing_idx;    /* -1=无, 0..11=FC选中/轮盘微调中 */
+    int              editing_pr_idx; /* -1=无, 0..5=修图选中/轮盘微调中 */
     int              fc_active_tip;  /* 当前顶部显示的说明索引 */
     void           (*on_exit)(zvp_ui_t *ui);
 } zvp_beauty_ui_ctx_t;
@@ -84,18 +86,30 @@ typedef struct zvp_beauty_ui_ctx {
 static zvp_beauty_ui_ctx_t s_b;
 
 static const beauty_fc_meta_t k_fc_meta[ZVP_FC_PARAM_COUNT] = {
-    { "柔肤上限", "高档最大柔肤力度（原厂 256）",           0, 2047, 64 },
-    { "整体倍率", "整表统一倍率（128=1.0x）",               0,  255,  8 },
-    { "基础柔肤", "人脸较小时基础力度（原厂 64）",          0, 2047, 32 },
-    { "细节保护", "越高越保留五官发丝（原厂 48）",          0,  255,  8 },
-    { "小脸起点", "低于此尺寸用基础强度（原厂 75）",        1, 1000, 10 },
-    { "亮度柔化", "肤色明暗过渡平滑（原厂 80）",            0, 2047, 40 },
-    { "大脸上限", "达到此尺寸用满上限（原厂 200）",         2, 2000, 20 },
-    { "皮肤融合", "磨皮与原图混合权重（原厂 300）",         0, 2047, 60 },
-    { "平坦磨皮", "脸颊额头平坦区磨皮（原厂 75）",          0, 4095, 50 },
-    { "平坦容差", "平坦区允许平滑色差上限",                 0,  255, 10 },
-    { "边缘磨皮", "轮廓阴影交界柔化（原厂 200）",           0, 4095, 50 },
-    { "边缘保边", "防止五官边界被抹糊阈值",                 0,  255,  5 },
+    { ZVP_TR("柔肤上限", "Max Smooth", "Làm mịn max", "美肌上限", "เนียนสูงสุด", "Halus Maks", "柔膚上限"),
+      ZVP_TR("高档最大柔肤力度 (原厂 256)", "Max skin smoothing (Stock 256)", "Làm mịn tối đa (Gốc 256)", "最大美肌強度 (純正 256)", "ระดับเนียนสูงสุด (เดิม 256)", "Halus maksimal (Asli 256)", "高檔最大柔膚力度 (原廠 256)"), 0, 2047, 64 },
+    { ZVP_TR("整体倍率", "Global Gain", "Hệ số chung", "全体倍率", "ตัวคูณรวม", "Skala Total", "整體倍率"),
+      ZVP_TR("整表统一倍率 (128=1.0x)", "Global table gain (128=1.0x)", "Hệ số toàn bảng (128=1.0x)", "全体倍率 (128=1.0x)", "ตัวคูณรวม (128=1.0x)", "Pengali tabel (128=1.0x)", "整表統一倍率 (128=1.0x)"), 0, 255, 8 },
+    { ZVP_TR("基础柔肤", "Base Smooth", "Mịn cơ bản", "基礎美肌", "เนียนพื้นฐาน", "Halus Dasar", "基礎柔膚"),
+      ZVP_TR("人脸较小时基础力度 (原厂 64)", "Base smoothing for small faces (64)", "Mịn mặt nhỏ (Gốc 64)", "小顔時の基礎強度 (純正 64)", "พื้นฐานสำหรับหน้าเล็ก (64)", "Halus wajah kecil (64)", "人臉較小時基礎力度 (原廠 64)"), 0, 2047, 32 },
+    { ZVP_TR("细节保护", "Detail Keep", "Giữ chi tiết", "質感保護", "คงรายละเอียด", "Jaga Detail", "細節保護"),
+      ZVP_TR("越高越保留五官发丝 (原厂 48)", "Higher preserves hair/eyes (48)", "Cao hơn giữ mắt & tóc (48)", "高いほど目鼻・髪を保持 (48)", "ยิ่งสูงยิ่งคงรายละเอียด (48)", "Makin tinggi jaga detail (48)", "越高越保留五官髮絲 (原廠 48)"), 0, 255, 8 },
+    { ZVP_TR("小脸起点", "Min Face", "Mặt nhỏ từ", "最小顔起点", "เริ่มหน้าเล็ก", "Wajah Min", "小臉起點"),
+      ZVP_TR("低于此尺寸用基础强度 (原厂 75)", "Faces below size use base (75)", "Nhỏ hơn dùng mức cơ bản (75)", "このサイズ以下は基礎強度 (75)", "เล็กกว่านี้ใช้ค่าพื้นฐาน (75)", "Di bawah ini pakai dasar (75)", "低於此尺寸用基礎強度 (原廠 75)"), 1, 1000, 10 },
+    { ZVP_TR("亮度柔化", "Luma Soft", "Mịn sáng", "輝度平滑", "ความสว่างนุ่ม", "Halus Luma", "亮度柔化"),
+      ZVP_TR("肤色明暗过渡平滑 (原厂 80)", "Smooths luma transitions (80)", "Làm mượt sáng tối da (80)", "肌の明暗を滑らかに (80)", "เกลี่ยแสงเงาผิว (80)", "Haluskan transisi cahaya (80)", "膚色明暗過渡平滑 (原廠 80)"), 0, 2047, 40 },
+    { ZVP_TR("大脸上限", "Max Face", "Mặt lớn đến", "最大顔上限", "สุดหน้าใหญ่", "Wajah Maks", "大臉上限"),
+      ZVP_TR("达到此尺寸用满上限 (原厂 200)", "Faces at size hit max (200)", "Lớn đến mức này đạt tối đa (200)", "このサイズ以上で上限適用 (200)", "ใหญ่ถึงขนาดนี้ใช้ค่าสูงสุด (200)", "Capai ukuran ini pakai maks (200)", "達到此尺寸用滿上限 (原廠 200)"), 2, 2000, 20 },
+    { ZVP_TR("皮肤融合", "Skin Mix", "Hòa trộn da", "肌ブレンド", "ผสานผิว", "Padu Kulit", "皮膚融合"),
+      ZVP_TR("磨皮与原图混合权重 (原厂 300)", "Skin smoothing blend weight (300)", "Trọng số hòa trộn da (300)", "元画像との合成比率 (300)", "น้ำหนักการผสานผิว (300)", "Bobot campuran kulit (300)", "磨皮與原圖混合權重 (原廠 300)"), 0, 2047, 60 },
+    { ZVP_TR("平坦磨皮", "Flat Smooth", "Mịn vùng phẳng", "平坦部美肌", "เนียนผิวเรียบ", "Halus Datar", "平坦磨皮"),
+      ZVP_TR("脸颊额头平坦区磨皮 (原厂 75)", "Cheek & forehead smoothing (75)", "Làm mịn vùng trán/má (75)", "頬・額など平坦部の補正 (75)", "เนียนบริเวณแก้ม/หน้าผาก (75)", "Halus area pipi/dahi (75)", "臉頰額頭平坦區磨皮 (原廠 75)"), 0, 4095, 50 },
+    { ZVP_TR("平坦容差", "Flat Tol", "Ngưỡng phẳng", "平坦許容量", "ขอบเขตเรียบ", "Tol Datar", "平坦容差"),
+      ZVP_TR("平坦区允许平滑色差上限", "Color diff tolerance in flat skin", "Độ lệch màu cho phép", "平坦部で平滑化する色差上限", "ความต่างสีที่ยอมรับได้", "Toleransi warna area datar", "平坦區允許平滑色差上限"), 0, 255, 10 },
+    { ZVP_TR("边缘磨皮", "Edge Smooth", "Mịn viền", "輪郭美肌", "เนียนขอบผิว", "Halus Tepi", "邊緣磨皮"),
+      ZVP_TR("轮廓阴影交界柔化 (原厂 200)", "Contour & shadow edge blend (200)", "Làm mềm đường viền (200)", "輪郭・影境界のソフト化 (200)", "เกลี่ยขอบเงาและโครงหน้า (200)", "Haluskan tepi bayangan (200)", "輪廓陰影交界柔化 (原廠 200)"), 0, 4095, 50 },
+    { ZVP_TR("边缘保边", "Edge Keep", "Giữ viền", "輪郭保護", "คงเส้นขอบ", "Jaga Tepi", "邊緣保邊"),
+      ZVP_TR("防止五官边界被抹糊阈值", "Prevents blurring facial edges", "Ngăn làm mờ đường nét", "目鼻の輪郭ボケ防止閾値", "ป้องกันขอบดวงตา/ปากเบลอ", "Cegah tepi wajah buram", "防止五官邊界被抹糊閾值"), 0, 255, 5 },
 };
 
 static int clamp_int(int v, int lo, int hi)
@@ -222,16 +236,20 @@ static void studio_update_badge(void)
     if (!s_st.open || !s_st.lbl_badge) return;
     const char *base = strrchr(s_st.src_path, '/');
     base = base ? (base + 1) : s_st.src_path;
-    static const char *const k_vm[3] = { "美颜", "原图", "分屏" };
+    static const char *const k_vm[3] = {
+        ZVP_TR("美颜", "Beauty", "Mịn", "美肌", "สวย", "Cantik", "美顏"),
+        ZVP_TR("原图", "Orig", "Gốc", "元画像", "เดิม", "Asli", "原圖"),
+        ZVP_TR("分屏", "Split", "Chia", "比較", "แบ่ง", "Bagi", "分屏"),
+    };
     char b[320];
     if (s_st.photo_cnt > 0) {
         snprintf(b, sizeof(b), "%s  %d/%d · %s",
-                 base[0] ? base : "无照片",
+                 base[0] ? base : ZVP_TR("无照片", "No Photo", "Trống", "写真なし", "ไม่มีภาพ", "Kosong", "無照片"),
                  s_st.photo_idx + 1, s_st.photo_cnt,
                  k_vm[s_st.view_mode % 3]);
     } else {
         snprintf(b, sizeof(b), "%s · %s",
-                 base[0] ? base : "无照片",
+                 base[0] ? base : ZVP_TR("无照片", "No Photo", "Trống", "写真なし", "ไม่มีภาพ", "Kosong", "無照片"),
                  k_vm[s_st.view_mode % 3]);
     }
     zvp_ui_set_label_if_changed(s_st.lbl_badge, b);
@@ -290,7 +308,8 @@ static void studio_load_photo(const char *path)
 {
     if (!s_st.open) return;
     if (s_st.lbl_status) {
-        zvp_ui_set_label_if_changed(s_st.lbl_status, "加载中...");
+        zvp_ui_set_label_if_changed(s_st.lbl_status,
+                                    ZVP_TR("加载中...", "Loading...", "Đang tải...", "読込中...", "กำลังโหลด...", "Memuat...", "載入中..."));
     }
     studio_free_bufs();
     memset(&s_st.face, 0, sizeof(s_st.face));
@@ -325,12 +344,14 @@ static void studio_load_photo(const char *path)
             }
         } else {
             studio_free_bufs();
-            zvp_ui_set_label_if_changed(s_st.lbl_badge, "内存不足");
+            zvp_ui_set_label_if_changed(s_st.lbl_badge,
+                                        ZVP_TR("内存不足", "Out of Memory", "Thiếu RAM", "メモリ不足", "หน่วยความจำไม่พอ", "Memori Penuh", "記憶體不足"));
             if (s_st.lbl_status) zvp_ui_set_label_if_changed(s_st.lbl_status, "");
         }
     } else {
         free(orig);
-        zvp_ui_set_label_if_changed(s_st.lbl_badge, "未找到照片，请先拍照");
+        zvp_ui_set_label_if_changed(s_st.lbl_badge,
+                                    ZVP_TR("未找到照片，请先拍照", "No photo found, shoot first", "Chưa có ảnh, hãy chụp trước", "写真なし・先に撮影してください", "ไม่พบภาพ กรุณาถ่ายก่อน", "Foto kosong, potret dulu", "未找到照片，請先拍照"));
         if (s_st.lbl_status) zvp_ui_set_label_if_changed(s_st.lbl_status, "");
     }
     studio_sync_nav_btns();
@@ -435,7 +456,11 @@ static void on_studio_bar_btn(lv_event_t *e)
             char sb[48];
             zvp_pb_preset_store_t st;
             zvp_pb_get_preset_store(&st);
-            snprintf(sb, sizeof(sb), st.used[code - 1u] ? "已载入 P%u" : "P%u (空槽)", (unsigned)code);
+            snprintf(sb, sizeof(sb),
+                     st.used[code - 1u]
+                         ? ZVP_TR("已载入 P%u", "Loaded P%u", "Đã nạp P%u", "P%u 読込", "โหลด P%u แล้ว", "Muat P%u", "已載入 P%u")
+                         : ZVP_TR("P%u (空槽)", "P%u (Empty)", "P%u (Trống)", "P%u (空)", "P%u (ว่าง)", "P%u (Kosong)", "P%u (空槽)"),
+                     (unsigned)code);
             zvp_ui_set_label_if_changed(s_st.lbl_status, sb);
         }
     } else if (code == 5u) {
@@ -448,15 +473,17 @@ static void on_studio_bar_btn(lv_event_t *e)
         studio_sync_preset_btns();
         if (s_st.lbl_status) {
             char sb[48];
-            if (rc == 0) snprintf(sb, sizeof(sb), "已存 P%d", slot + 1);
-            else snprintf(sb, sizeof(sb), "存预设失败 %d", rc);
+            if (rc == 0) snprintf(sb, sizeof(sb), ZVP_TR("已存 P%d", "Saved P%d", "Đã lưu P%d", "P%d 保存", "บันทึก P%d", "Simpan P%d", "已存 P%d"), slot + 1);
+            else snprintf(sb, sizeof(sb), ZVP_TR("存预设失败 %d", "Save err %d", "Lỗi %d", "保存失敗 %d", "บันทึกพลาด %d", "Gagal %d", "存預設失敗 %d"), rc);
             zvp_ui_set_label_if_changed(s_st.lbl_status, sb);
         }
     } else if (code == 7u) {
         int rc = zvp_pb_start_job(s_st.src_path[0] ? s_st.src_path : NULL, NULL);
         if (s_st.lbl_status) {
             zvp_ui_set_label_if_changed(s_st.lbl_status,
-                                        (rc == 0) ? "保存高清副本中..." : "保存失败/忙");
+                                        (rc == 0)
+                                            ? ZVP_TR("保存高清副本中...", "Saving HD copy...", "Đang lưu HD...", "HD保存中...", "กำลังบันทึก HD...", "Menyimpan HD...", "保存高清副本中...")
+                                            : ZVP_TR("保存失败/忙", "Busy / Save err", "Bận / Lỗi", "保存失敗/ビジー", "ไม่ว่าง/ผิดพลาด", "Sibuk/Gagal", "保存失敗/忙"));
         }
     }
 }
@@ -520,8 +547,12 @@ static void studio_open(void)
     lv_obj_set_style_border_width(badge_bg, 0, 0);
     lv_obj_set_style_radius(badge_bg, 6, 0);
     lv_obj_set_style_pad_all(badge_bg, 0, 0);
-    s_st.lbl_badge = zvp_ui_make_label(badge_bg, "加载照片中...", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    s_st.lbl_badge = zvp_ui_make_label(badge_bg,
+                                       ZVP_TR("加载照片中...", "Loading photo...", "Đang tải...", "写真読込中...", "กำลังโหลดภาพ...", "Memuat foto...", "載入照片中..."),
+                                       &zvp_font_zh18, ZVP_COLOR_WHITE);
     lv_obj_set_pos(s_st.lbl_badge, 8, 3);
+    lv_obj_set_width(s_st.lbl_badge, 374);
+    lv_label_set_long_mode(s_st.lbl_badge, LV_LABEL_LONG_CLIP);
 
     s_st.lbl_status = zvp_ui_make_label(stage, "", &zvp_font_zh18, lv_color_hex(0x7FE8A2));
     lv_obj_set_pos(s_st.lbl_status, 404, 9);
@@ -529,8 +560,14 @@ static void studio_open(void)
     lv_obj_set_style_text_align(s_st.lbl_status, LV_TEXT_ALIGN_RIGHT, 0);
 
     /* 中间工具条：返回 + 用户预设槽 P1..P4 + 分屏 + 存预设 + 保存高清 */
-    static const char *const k_btxt[8] = { "返回", "P1", "P2", "P3", "P4", "分屏", "存预设", "保存高清" };
-    static const int k_bw[8] = { 62, 54, 54, 54, 54, 72, 94, 130 };
+    static const char *const k_btxt[8] = {
+        ZVP_TR("返回", "Back", "Về", "戻る", "กลับ", "Kembali", "返回"),
+        "P1", "P2", "P3", "P4",
+        ZVP_TR("分屏", "Split", "Chia", "比較", "แบ่ง", "Bagi", "分屏"),
+        ZVP_TR("存预设", "Save", "Lưu", "保存", "บันทึก", "Simpan", "存預設"),
+        ZVP_TR("保存高清", "Save HD", "Lưu HD", "HD保存", "บันทึก HD", "Simpan HD", "保存高清"),
+    };
+    static const int k_bw[8] = { 66, 52, 52, 52, 52, 74, 92, 132 };
     int bx = 15;
     for (int i = 0; i < 8; ++i) {
         lv_obj_t *btn = lv_button_create(s_st.modal);
@@ -552,7 +589,14 @@ static void studio_open(void)
     studio_sync_preset_btns();
 
     /* 下部 2x3 拖动条区（6 个参数一屏全显，直接手指拖） */
-    static const char *const k_sn[6] = { "磨皮", "美白", "肤色", "去油光", "大眼", "瘦脸" };
+    static const char *const k_sn[6] = {
+        ZVP_TR("磨皮", "Smooth", "Mịn da", "美肌", "เนียน", "Halus", "磨皮"),
+        ZVP_TR("美白", "Whiten", "Trắng", "美白", "ขาว", "Cerah", "美白"),
+        ZVP_TR("肤色", "Tone", "Tông", "肌色", "โทน", "Warna", "膚色"),
+        ZVP_TR("去油光", "De-oil", "Giảm bóng", "テカリ抑", "ลดมัน", "Anti Minyak", "去油光"),
+        ZVP_TR("大眼", "Big Eye", "Mắt to", "デカ目", "ตาโต", "Mata Besar", "大眼"),
+        ZVP_TR("瘦脸", "Slim", "Thon mặt", "小顔", "หน้าเรียว", "Tirus", "瘦臉"),
+    };
     static const int k_min[6] = { 0, 0, -50, 0, 0, 0 };
     static const int k_max[6] = { 100, 100, 50, 100, 100, 100 };
     for (int i = 0; i < 6; ++i) {
@@ -654,6 +698,12 @@ static void beauty_apply_tab(void)
             zvp_ui_set_row_editing(s_b.fc_cells[s_b.editing_idx].card, false);
         }
         s_b.editing_idx = -1;
+    }
+    if (is_fc && s_b.editing_pr_idx >= 0) {
+        if (s_b.pr_cards[s_b.editing_pr_idx]) {
+            zvp_ui_set_row_editing(s_b.pr_cards[s_b.editing_pr_idx], false);
+        }
+        s_b.editing_pr_idx = -1;
     }
 }
 
@@ -843,6 +893,57 @@ static void on_beauty_fc_slider(lv_event_t *e)
 }
 
 #if ZVP_NEED_IMG_CODEC
+static const int k_pr_min[ZVP_PR_PARAM_COUNT]  = { 0, 0, -50, 0, 0, 0 };
+static const int k_pr_max[ZVP_PR_PARAM_COUNT]  = { 100, 100, 50, 100, 100, 100 };
+static const int k_pr_step[ZVP_PR_PARAM_COUNT] = { 5, 5, 5, 5, 5, 5 };
+
+static void beauty_step_pr_param(zvp_runtime_t *rt, uint32_t idx, int delta)
+{
+    if (!rt || idx >= ZVP_PR_PARAM_COUNT) return;
+    zvp_pb_params_t pp;
+    zvp_pb_get_params(&pp);
+    int cur = 0;
+    switch (idx) {
+    case 0: cur = (int)pp.smooth; break;
+    case 1: cur = (int)pp.whiten; break;
+    case 2: cur = (int)pp.tone; break;
+    case 3: cur = (int)pp.deoil; break;
+    case 4: cur = (int)pp.big_eye; break;
+    case 5: cur = (int)pp.thin_face; break;
+    default: break;
+    }
+    int nv = clamp_int(cur + delta * k_pr_step[idx], k_pr_min[idx], k_pr_max[idx]);
+    switch (idx) {
+    case 0: pp.smooth    = (uint8_t)nv; break;
+    case 1: pp.whiten    = (uint8_t)nv; break;
+    case 2: pp.tone      = (int8_t)nv;  break;
+    case 3: pp.deoil     = (uint8_t)nv; break;
+    case 4: pp.big_eye   = (uint8_t)nv; break;
+    case 5: pp.thin_face = (uint8_t)nv; break;
+    default: break;
+    }
+    zvp_pb_set_params(&pp);
+    zvp_ui_refresh(&rt->ui);
+}
+
+static void on_beauty_pr_card_clicked(lv_event_t *e)
+{
+    uint32_t idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt || idx >= ZVP_PR_PARAM_COUNT || !s_b.pr_cards[idx]) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_b.pr_cards[idx]);
+    if (s_b.editing_pr_idx == (int)idx) {
+        s_b.editing_pr_idx = -1;
+        zvp_ui_set_row_editing(s_b.pr_cards[idx], false);
+    } else {
+        if (s_b.editing_pr_idx >= 0 && s_b.pr_cards[s_b.editing_pr_idx]) {
+            zvp_ui_set_row_editing(s_b.pr_cards[s_b.editing_pr_idx], false);
+        }
+        s_b.editing_pr_idx = (int)idx;
+        zvp_ui_set_row_editing(s_b.pr_cards[idx], true);
+    }
+}
+
 static void on_beauty_pr_slider(lv_event_t *e)
 {
     int idx = (int)(uintptr_t)lv_event_get_user_data(e);
@@ -890,6 +991,7 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
     (void)ui;
     memset(&s_b, 0, sizeof(s_b));
     s_b.editing_idx = -1;
+    s_b.editing_pr_idx = -1;
     s_b.active_tab = 0;
     s_b.fc_active_tip = 0;
     s_b.root = parent;
@@ -897,30 +999,30 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
 
     (void)zvp_beauty_kknr_probe_and_snapshot();
 
-    (void)zvp_ui_make_m1_subhead(parent,
+    (void)zvp_ui_v2_subhead_create(parent,
                                  ZVP_TR("人像美颜", "Portrait Beauty", "Beauty", "美顔", "ปรับผิวสวย", "Beauty", "人像美顏"),
                                  on_beauty_back_clicked, NULL,
-                                 &s_b.btn_back, &s_b.lbl_head_info);
+                                 &s_b.btn_back, NULL);
 
-    /* 第 1 排：拍前/拍后双独立开关 + 修图工作台入口 (避开 subhead 0..56 -> y=60, h=38) */
-    s_b.btn_fc_sw = beauty_make_chip_btn(parent, 16, 60, 228, 38, "", ZVP_UI_TONE_NEUTRAL,
+    /* 第 1 排：拍前/拍后双独立开关 + 修图工作台入口 (y=50, h=34) */
+    s_b.btn_fc_sw = beauty_make_chip_btn(parent, 16, 50, 228, 34, "", ZVP_UI_TONE_NEUTRAL,
                                          on_beauty_topbtn_clicked, (void *)(uintptr_t)0u, &s_b.lbl_fc_sw);
-    s_b.btn_auto_sw = beauty_make_chip_btn(parent, 252, 60, 228, 38, "", ZVP_UI_TONE_NEUTRAL,
+    s_b.btn_auto_sw = beauty_make_chip_btn(parent, 252, 50, 228, 34, "", ZVP_UI_TONE_NEUTRAL,
                                            on_beauty_topbtn_clicked, (void *)(uintptr_t)1u, &s_b.lbl_auto_sw);
-    s_b.btn_studio = beauty_make_chip_btn(parent, 488, 60, 136, 38, "", ZVP_UI_TONE_GREEN,
+    s_b.btn_studio = beauty_make_chip_btn(parent, 488, 50, 136, 34, "", ZVP_UI_TONE_GREEN,
                                           on_beauty_topbtn_clicked, (void *)(uintptr_t)2u, &s_b.lbl_studio);
 
-    /* 第 2 排：清晰分段页签 (FC调参 / 修图调参) + 独立预设栏 (y=104, h=34) */
-    s_b.btn_tab_fc = beauty_make_chip_btn(parent, 16, 104, 96, 34,
+    /* 第 2 排：清晰分段页签 (FC调参 / 修图调参) + 独立预设栏 (y=89, h=32) */
+    s_b.btn_tab_fc = beauty_make_chip_btn(parent, 16, 89, 96, 32,
                                           ZVP_TR("FC调参", "FC Tune", "FC", "FC調整", "FC", "FC", "FC調參"),
                                           ZVP_UI_TONE_AMBER, on_beauty_tab_clicked, (void *)(intptr_t)0, NULL);
-    s_b.btn_tab_pr = beauty_make_chip_btn(parent, 116, 104, 102, 34,
+    s_b.btn_tab_pr = beauty_make_chip_btn(parent, 116, 89, 102, 32,
                                           ZVP_TR("修图调参", "Retouch", "Retouch", "補正調整", "ปรับแต่ง", "Retouch", "修圖調參"),
                                           ZVP_UI_TONE_NEUTRAL, on_beauty_tab_clicked, (void *)(intptr_t)1, NULL);
 
     /* FC 独立预设条 (x=226..624, w=398, h=34) */
     s_b.bar_fc = lv_obj_create(parent);
-    lv_obj_set_pos(s_b.bar_fc, 226, 104);
+    lv_obj_set_pos(s_b.bar_fc, 226, 88);
     lv_obj_set_size(s_b.bar_fc, 398, 34);
     lv_obj_set_style_bg_opa(s_b.bar_fc, 0, 0);
     lv_obj_set_style_border_width(s_b.bar_fc, 0, 0);
@@ -945,7 +1047,7 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
 
     /* 修图独立预设条 (x=226..624, w=398, h=34) */
     s_b.bar_pr = lv_obj_create(parent);
-    lv_obj_set_pos(s_b.bar_pr, 226, 104);
+    lv_obj_set_pos(s_b.bar_pr, 226, 88);
     lv_obj_set_size(s_b.bar_pr, 398, 34);
     lv_obj_set_style_bg_opa(s_b.bar_pr, 0, 0);
     lv_obj_set_style_border_width(s_b.bar_pr, 0, 0);
@@ -969,10 +1071,10 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
                                             ZVP_UI_TONE_NEUTRAL,
                                             on_beauty_pr_bar_clicked, (void *)(uintptr_t)5u, NULL);
 
-    /* 主体页签 0：FC 调参（y=144..422；顶部档位 低/中/高 + 单行横排 2×6 琥珀滑块，文字与滑块横向错开零遮挡！） */
+    /* 主体页签 0：FC 调参（y=126..394；顶部档位 低/中/高 + 单行横排 2×6 琥珀滑块） */
     s_b.grid_fc = lv_obj_create(parent);
-    lv_obj_set_pos(s_b.grid_fc, 16, 144);
-    lv_obj_set_size(s_b.grid_fc, 608, 278);
+    lv_obj_set_pos(s_b.grid_fc, 16, 126);
+    lv_obj_set_size(s_b.grid_fc, 608, 268);
     lv_obj_set_style_bg_opa(s_b.grid_fc, 0, 0);
     lv_obj_set_style_border_width(s_b.grid_fc, 0, 0);
     lv_obj_set_style_pad_all(s_b.grid_fc, 0, 0);
@@ -982,9 +1084,13 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
                                           ZVP_TR("档位:", "Lv:", "Lv:", "強度:", "ระดับ:", "Lv:", "檔位:"),
                                           &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
     lv_obj_set_pos(lvl_lbl, 0, 4);
-    static const char *const k_lv_txt[3] = { "低", "中", "高" };
+    static const char *const k_lv_txt[3] = {
+        ZVP_TR("低", "Low", "Nhẹ", "弱", "ต่ำ", "Rendah", "低"),
+        ZVP_TR("中", "Med", "Vừa", "中", "กลาง", "Sedang", "中"),
+        ZVP_TR("高", "High", "Cao", "強", "สูง", "Tinggi", "高"),
+    };
     for (int i = 0; i < 3; ++i) {
-        s_b.btn_fc_levels[i] = beauty_make_chip_btn(s_b.grid_fc, 52 + i * 52, 0, 48, 30,
+        s_b.btn_fc_levels[i] = beauty_make_chip_btn(s_b.grid_fc, 52 + i * 52, 0, 48, 28,
                                                     k_lv_txt[i], ZVP_UI_TONE_NEUTRAL,
                                                     on_beauty_fc_level_clicked, (void *)(intptr_t)i, NULL);
     }
@@ -999,11 +1105,11 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
         int col = (int)(i & 1u);
         int row = (int)(i >> 1u);
         int cx = col * 310;
-        int cy = 36 + row * 40;
+        int cy = 32 + row * 39;
 
         lv_obj_t *card = lv_obj_create(s_b.grid_fc);
         lv_obj_set_pos(card, cx, cy);
-        lv_obj_set_size(card, 298, 36);
+        lv_obj_set_size(card, 298, 35);
         lv_obj_set_style_bg_color(card, ZVP_COLOR_M1_CARD, 0);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_border_color(card, ZVP_COLOR_M1_BORDER, 0);
@@ -1014,15 +1120,15 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
         lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(card, on_beauty_fc_card_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
 
-        /* 单行横排：[4字名称 w=80] [滑块 w=138] [数值 w=60]，垂直全部居中不裁字 */
+        /* 单行横排：[名称 w=104] [滑块 w=120] [数值 w=54]，垂直全部居中不裁字 */
         lv_obj_t *nm = zvp_ui_make_label(card, k_fc_meta[i].name, &zvp_font_zh18, ZVP_COLOR_WHITE);
-        lv_obj_set_width(nm, 80);
-        lv_obj_align(nm, LV_ALIGN_LEFT_MID, 8, 0);
+        lv_obj_set_width(nm, 104);
+        lv_obj_align(nm, LV_ALIGN_LEFT_MID, 6, 0);
         lv_label_set_long_mode(nm, LV_LABEL_LONG_CLIP);
 
         lv_obj_t *sl = lv_slider_create(card);
-        lv_obj_set_size(sl, 134, 8);
-        lv_obj_align(sl, LV_ALIGN_LEFT_MID, 92, 0);
+        lv_obj_set_size(sl, 120, 8);
+        lv_obj_align(sl, LV_ALIGN_LEFT_MID, 112, 0);
         lv_slider_set_range(sl, k_fc_meta[i].min_v, k_fc_meta[i].max_v);
         lv_obj_set_style_bg_color(sl, lv_color_hex(0x363E4D), LV_PART_MAIN);
         lv_obj_set_style_bg_color(sl, ZVP_COLOR_AMBER_BAR, LV_PART_INDICATOR);
@@ -1043,10 +1149,10 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
         s_b.fc_cells[i].lbl_val = vl;
     }
 
-    /* 主体页签 1：拍后修图调参（无模板！y=144..422，自定义 6 项天蓝滑块大卡片，零滚动！） */
+    /* 主体页签 1：拍后修图调参（y=126..394，自定义 6 项天蓝滑块大卡片，零滚动！） */
     s_b.grid_pr = lv_obj_create(parent);
-    lv_obj_set_pos(s_b.grid_pr, 16, 144);
-    lv_obj_set_size(s_b.grid_pr, 608, 278);
+    lv_obj_set_pos(s_b.grid_pr, 16, 126);
+    lv_obj_set_size(s_b.grid_pr, 608, 268);
     lv_obj_set_style_bg_opa(s_b.grid_pr, 0, 0);
     lv_obj_set_style_border_width(s_b.grid_pr, 0, 0);
     lv_obj_set_style_pad_all(s_b.grid_pr, 0, 0);
@@ -1062,23 +1168,30 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
                                                 "6 slider · Simpan ke P1-P4",
                                                 "自訂 6 項滑條 · 調好後點「存預設」存至 P1-P4"),
                                          &zvp_font_zh18, ZVP_COLOR_SKY_ACCENT);
-    lv_obj_set_pos(pr_tip, 2, 2);
+    lv_obj_set_pos(pr_tip, 2, 0);
     lv_obj_set_width(pr_tip, 604);
     lv_label_set_long_mode(pr_tip, LV_LABEL_LONG_CLIP);
 
-    static const char *const k_pr_names[ZVP_PR_PARAM_COUNT] = { "磨皮", "美白", "肤色", "去油光", "大眼", "瘦脸" };
-    static const int k_pr_min[ZVP_PR_PARAM_COUNT] = { 0, 0, -50, 0, 0, 0 };
-    static const int k_pr_max[ZVP_PR_PARAM_COUNT] = { 100, 100, 50, 100, 100, 100 };
+    static const char *const k_pr_names[ZVP_PR_PARAM_COUNT] = {
+        ZVP_TR("磨皮", "Smooth", "Mịn da", "美肌", "เนียน", "Halus", "磨皮"),
+        ZVP_TR("美白", "Whiten", "Trắng", "美白", "ขาว", "Cerah", "美白"),
+        ZVP_TR("肤色", "Tone", "Tông", "肌色", "โทน", "Warna", "膚色"),
+        ZVP_TR("去油光", "De-oil", "Giảm bóng", "テカリ抑", "ลดมัน", "Anti Minyak", "去油光"),
+        ZVP_TR("大眼", "Big Eye", "Mắt to", "デカ目", "ตาโต", "Mata Besar", "大眼"),
+        ZVP_TR("瘦脸", "Slim", "Thon mặt", "小顔", "หน้าเรียว", "Tirus", "瘦臉"),
+    };
+    static const int k_pr_loc_min[ZVP_PR_PARAM_COUNT] = { 0, 0, -50, 0, 0, 0 };
+    static const int k_pr_loc_max[ZVP_PR_PARAM_COUNT] = { 100, 100, 50, 100, 100, 100 };
 
     for (uint32_t i = 0u; i < ZVP_PR_PARAM_COUNT; ++i) {
         int col = (int)(i & 1u);
         int row = (int)(i >> 1u);
         int cx = col * 310;
-        int cy = 32 + row * 72;
+        int cy = 26 + row * 68;
 
         lv_obj_t *card = lv_obj_create(s_b.grid_pr);
         lv_obj_set_pos(card, cx, cy);
-        lv_obj_set_size(card, 298, 64);
+        lv_obj_set_size(card, 298, 62);
         lv_obj_set_style_bg_color(card, ZVP_COLOR_M1_CARD, 0);
         lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
         lv_obj_set_style_border_color(card, ZVP_COLOR_M1_BORDER, 0);
@@ -1086,6 +1199,11 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
         lv_obj_set_style_radius(card, 8, 0);
         lv_obj_set_style_pad_all(card, 0, 0);
         lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+#if ZVP_NEED_IMG_CODEC
+        lv_obj_add_event_cb(card, on_beauty_pr_card_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+#endif
+        s_b.pr_cards[i] = card;
 
         lv_obj_t *nm = zvp_ui_make_label(card, k_pr_names[i], &zvp_font_zh18, ZVP_COLOR_WHITE);
         lv_obj_set_pos(nm, 12, 6);
@@ -1097,7 +1215,7 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
         lv_obj_t *sl = lv_slider_create(card);
         lv_obj_set_pos(sl, 14, 42);
         lv_obj_set_size(sl, 270, 10);
-        lv_slider_set_range(sl, k_pr_min[i], k_pr_max[i]);
+        lv_slider_set_range(sl, k_pr_loc_min[i], k_pr_loc_max[i]);
         lv_obj_set_style_bg_color(sl, lv_color_hex(0x363E4D), LV_PART_MAIN);
         lv_obj_set_style_bg_color(sl, ZVP_COLOR_SKY_ACCENT, LV_PART_INDICATOR);
         lv_obj_set_style_bg_color(sl, lv_color_hex(0xFFFFFF), LV_PART_KNOB);
@@ -1112,7 +1230,7 @@ void zvp_ui_beauty_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
     }
 
     s_b.lbl_pr_status = zvp_ui_make_label(s_b.grid_pr, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_b.lbl_pr_status, 2, 248);
+    lv_obj_set_pos(s_b.lbl_pr_status, 2, 236);
     lv_obj_set_width(s_b.lbl_pr_status, 604);
     lv_label_set_long_mode(s_b.lbl_pr_status, LV_LABEL_LONG_CLIP);
 
@@ -1152,7 +1270,9 @@ void zvp_ui_beauty_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 
     bool auto_on = false;
     int aslot = 0;
-    char pr_stat[160] = "修图工作台: 未启用";
+    char pr_stat[160];
+    snprintf(pr_stat, sizeof(pr_stat), "%s",
+             ZVP_TR("修图工作台: 未启用", "Retouch Studio: Disabled", "Studio: Tắt", "補正スタジオ: 無効", "สตูดิโอ: ปิดอยู่", "Studio: Nonaktif", "修圖工作台: 未啟用"));
 #if ZVP_NEED_IMG_CODEC
     zvp_pb_params_t pp;
     zvp_pb_status_t ps;
@@ -1165,10 +1285,11 @@ void zvp_ui_beauty_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 
     if (s_st.open && s_st.lbl_status) {
         if (ps.busy) {
-            zvp_ui_set_label_if_changed(s_st.lbl_status, "保存高清副本中...");
+            zvp_ui_set_label_if_changed(s_st.lbl_status,
+                                        ZVP_TR("保存高清副本中...", "Saving HD copy...", "Đang lưu HD...", "HD保存中...", "กำลังบันทึก HD...", "Menyimpan HD...", "保存高清副本中..."));
         } else if (ps.last_out_name[0] && ps.state == ZVP_PB_DONE) {
             char sb[128];
-            snprintf(sb, sizeof(sb), "已保存 %s", ps.last_out_name);
+            snprintf(sb, sizeof(sb), ZVP_TR("已保存 %s", "Saved %s", "Đã lưu %s", "%s 保存済", "บันทึก %s", "Tersimpan %s", "已保存 %s"), ps.last_out_name);
             zvp_ui_set_label_if_changed(s_st.lbl_status, sb);
         } else if (ps.state == ZVP_PB_ERROR) {
             zvp_ui_set_label_if_changed(s_st.lbl_status, ps.status_msg);
@@ -1204,14 +1325,30 @@ void zvp_ui_beauty_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     }
 
     if (ps.busy) {
-        snprintf(pr_stat, sizeof(pr_stat), "正在保存美颜副本，请稍候...");
+        snprintf(pr_stat, sizeof(pr_stat), "%s",
+                 ZVP_TR("正在保存美颜副本，请稍候...", "Saving retouched HD copy, please wait...", "Đang lưu bản làm đẹp HD...", "美肌HDコピーを保存中...", "กำลังบันทึกภาพความละเอียดสูง...", "Menyimpan salinan HD...", "正在保存美顏副本，請稍候..."));
     } else if (ps.last_out_name[0] && ps.state == ZVP_PB_DONE) {
-        snprintf(pr_stat, sizeof(pr_stat), "最近保存: %s (%.2f秒) · 不覆盖原图",
+        snprintf(pr_stat, sizeof(pr_stat),
+                 ZVP_TR("最近保存: %s (%.2f秒) · 不覆盖原图",
+                        "Last saved: %s (%.2fs) · Keeps original",
+                        "Đã lưu: %s (%.2fs) · Giữ ảnh gốc",
+                        "直近保存: %s (%.2f秒) · 元画像保持",
+                        "บันทึกล่าสุด: %s (%.2fs) · ไม่ทับภาพเดิม",
+                        "Terakhir: %s (%.2fd) · Asli aman",
+                        "最近保存: %s (%.2f秒) · 不覆蓋原圖"),
                  ps.last_out_name, (double)ps.last_ms / 1000.0);
     } else if (ps.state == ZVP_PB_ERROR) {
-        snprintf(pr_stat, sizeof(pr_stat), "提示: %s", ps.status_msg);
+        snprintf(pr_stat, sizeof(pr_stat), "%s: %s",
+                 ZVP_TR("提示", "Note", "Lưu ý", "注意", "หมายเหตุ", "Info", "提示"), ps.status_msg);
     } else {
-        snprintf(pr_stat, sizeof(pr_stat), "另存至 ZVP/BEAUTY/ · 不覆盖原图 · 独立于 FC 美肤");
+        snprintf(pr_stat, sizeof(pr_stat), "%s",
+                 ZVP_TR("另存至 ZVP/BEAUTY/ · 不覆盖原图 · 独立于 FC 美肤",
+                        "Saves to ZVP/BEAUTY/ · Keeps original · Separate from FC",
+                        "Lưu vào ZVP/BEAUTY/ · Giữ ảnh gốc · Tách biệt FC",
+                        "ZVP/BEAUTY/ に別名保存 · 元画像保持 · FCと独立",
+                        "บันทึกลง ZVP/BEAUTY/ · คงภาพเดิม · แยกจาก FC",
+                        "Simpan ke ZVP/BEAUTY/ · Asli aman · Terpisah dari FC",
+                        "另存至 ZVP/BEAUTY/ · 不覆蓋原圖 · 獨立於 FC 美膚"));
     }
 #endif
     zvp_ui_set_label_if_changed(s_b.lbl_pr_status, pr_stat);
@@ -1234,14 +1371,16 @@ void zvp_ui_beauty_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 
     if (s_b.lbl_head_info) {
         char hb[80];
+        const char *off_w = ZVP_TR("关", "OFF", "Tắt", "切", "ปิด", "OFF", "關");
+        const char *ret_w = ZVP_TR("修图", "Retouch", "Retouch", "補正", "แต่ง", "Retouch", "修圖");
         if (kp.enabled && auto_on) {
-            snprintf(hb, sizeof(hb), "FC:F%d · 修图:P%d", fslot + 1, aslot + 1);
+            snprintf(hb, sizeof(hb), "FC:F%d · %s:P%d", fslot + 1, ret_w, aslot + 1);
         } else if (kp.enabled) {
-            snprintf(hb, sizeof(hb), "FC:F%d · 修图:关", fslot + 1);
+            snprintf(hb, sizeof(hb), "FC:F%d · %s:%s", fslot + 1, ret_w, off_w);
         } else if (auto_on) {
-            snprintf(hb, sizeof(hb), "FC:关 · 修图:P%d", aslot + 1);
+            snprintf(hb, sizeof(hb), "FC:%s · %s:P%d", off_w, ret_w, aslot + 1);
         } else {
-            snprintf(hb, sizeof(hb), "FC:关 · 修图:关");
+            snprintf(hb, sizeof(hb), "FC:%s · %s:%s", off_w, ret_w, off_w);
         }
         zvp_ui_set_label_if_changed(s_b.lbl_head_info, hb);
     }
@@ -1303,11 +1442,36 @@ bool zvp_ui_beauty_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_
             beauty_step_fc_param(rt, (uint32_t)idx, 1, "key_edit");
             return true;
         }
-        if (act_mask & ZVP_ACT_NAV_ENTER) {
+        if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_CLOSE_MENU)) {
             zvp_ui_set_row_editing(s_b.fc_cells[idx].card, false);
             s_b.editing_idx = -1;
             return true;
         }
+        return true;
+    }
+
+#if ZVP_NEED_IMG_CODEC
+    if (s_b.editing_pr_idx >= 0 && s_b.editing_pr_idx < (int)ZVP_PR_PARAM_COUNT) {
+        int idx = s_b.editing_pr_idx;
+        if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_PREV)) {
+            beauty_step_pr_param(rt, (uint32_t)idx, -1);
+            return true;
+        }
+        if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_NEXT)) {
+            beauty_step_pr_param(rt, (uint32_t)idx, 1);
+            return true;
+        }
+        if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_CLOSE_MENU)) {
+            if (s_b.pr_cards[idx]) zvp_ui_set_row_editing(s_b.pr_cards[idx], false);
+            s_b.editing_pr_idx = -1;
+            return true;
+        }
+        return true;
+    }
+#endif
+
+    if (act_mask & ZVP_ACT_CLOSE_MENU) {
+        if (s_b.on_exit) s_b.on_exit(ui);
         return true;
     }
 
@@ -1338,12 +1502,43 @@ bool zvp_ui_beauty_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_
             else if (act_mask & ZVP_ACT_NAV_RIGHT) { if (i == 0) zvp_ui_set_focus_obj(ui, tabs[1]); }
             else if (act_mask & ZVP_ACT_NAV_DOWN) {
                 if (s_b.active_tab == 0) zvp_ui_set_focus_obj(ui, s_b.fc_cells[0].card);
+                else if (s_b.pr_cards[0]) zvp_ui_set_focus_obj(ui, s_b.pr_cards[0]);
             } else if (act_mask & ZVP_ACT_NAV_ENTER) {
                 s_b.active_tab = i;
                 beauty_apply_tab();
                 zvp_ui_refresh(ui);
             }
             return true;
+        }
+    }
+
+    if (s_b.active_tab == 1) {
+        for (uint32_t i = 0u; i < ZVP_PR_PARAM_COUNT; ++i) {
+            if (cur == s_b.pr_cards[i]) {
+                int col = (int)(i & 1u);
+                int row = (int)(i >> 1u);
+                if (act_mask & ZVP_ACT_NAV_UP) {
+                    if (row > 0) zvp_ui_set_focus_obj(ui, s_b.pr_cards[i - 2u]);
+                    else zvp_ui_set_focus_obj(ui, s_b.btn_tab_pr);
+                } else if (act_mask & ZVP_ACT_NAV_DOWN) {
+                    if (row < 2) zvp_ui_set_focus_obj(ui, s_b.pr_cards[i + 2u]);
+                } else if (act_mask & ZVP_ACT_NAV_LEFT) {
+                    if (col == 1) zvp_ui_set_focus_obj(ui, s_b.pr_cards[i - 1u]);
+                    else if (s_b.on_exit) s_b.on_exit(ui);
+                } else if (act_mask & ZVP_ACT_NAV_RIGHT) {
+                    if (col == 0) zvp_ui_set_focus_obj(ui, s_b.pr_cards[i + 1u]);
+                } else if (act_mask & ZVP_ACT_DIAL_PREV) {
+                    if (i > 0u) zvp_ui_set_focus_obj(ui, s_b.pr_cards[i - 1u]);
+                } else if (act_mask & ZVP_ACT_DIAL_NEXT) {
+                    if (i + 1u < ZVP_PR_PARAM_COUNT) zvp_ui_set_focus_obj(ui, s_b.pr_cards[i + 1u]);
+#if ZVP_NEED_IMG_CODEC
+                } else if (act_mask & ZVP_ACT_NAV_ENTER) {
+                    s_b.editing_pr_idx = (int)i;
+                    zvp_ui_set_row_editing(s_b.pr_cards[i], true);
+#endif
+                }
+                return true;
+            }
         }
     }
 
@@ -1399,13 +1594,20 @@ void zvp_ui_beauty_format_card_summary(char *buf, size_t cap, bool *out_active)
     if (out_active) *out_active = (kp.enabled || auto_on);
 
     if (kp.enabled && auto_on) {
-        snprintf(buf, cap, "FC:F%d\n拍后自动 P%d", fslot + 1, aslot + 1);
+        snprintf(buf, cap,
+                 ZVP_TR("FC:F%d · 拍后自动 P%d", "FC:F%d · Auto P%d", "FC:F%d · Auto P%d", "FC:F%d · 自動 P%d", "FC:F%d · อัตโนมัติ P%d", "FC:F%d · Auto P%d", "FC:F%d · 拍後自動 P%d"),
+                 fslot + 1, aslot + 1);
     } else if (kp.enabled) {
-        snprintf(buf, cap, "FC美肤: F%d\n拍后自动: 关", fslot + 1);
+        snprintf(buf, cap,
+                 ZVP_TR("FC美肤: F%d · 自动: 关", "FC: F%d · Auto: OFF", "FC: F%d · Auto: Tắt", "FC美肌: F%d · 自動: 切", "FC: F%d · อัตโนมัติ: ปิด", "FC: F%d · Auto: OFF", "FC美膚: F%d · 自動: 關"),
+                 fslot + 1);
     } else if (auto_on) {
-        snprintf(buf, cap, "FC美肤: 关\n拍后自动 P%d", aslot + 1);
+        snprintf(buf, cap,
+                 ZVP_TR("FC美肤: 关 · 自动 P%d", "FC: OFF · Auto P%d", "FC: Tắt · Auto P%d", "FC美肌: 切 · 自動 P%d", "FC: ปิด · อัตโนมัติ P%d", "FC: OFF · Auto P%d", "FC美膚: 關 · 自動 P%d"),
+                 aslot + 1);
     } else {
-        snprintf(buf, cap, "FC美肤 · 自动\n修图工作台");
+        snprintf(buf, cap, "%s",
+                 ZVP_TR("FC美肤 · 自动修图工作台", "Pre FC Skin · Retouch Studio", "FC · Studio làm đẹp", "FC美肌 · 補正スタジオ", "FC · สตูดิโอปรับผิว", "FC · Studio Retouch", "FC美膚 · 自動修圖工作台"));
     }
 }
 
@@ -1417,5 +1619,9 @@ void zvp_ui_beauty_reset_state(void)
     if (s_b.editing_idx >= 0 && s_b.fc_cells[s_b.editing_idx].card) {
         zvp_ui_set_row_editing(s_b.fc_cells[s_b.editing_idx].card, false);
     }
+    if (s_b.editing_pr_idx >= 0 && s_b.pr_cards[s_b.editing_pr_idx]) {
+        zvp_ui_set_row_editing(s_b.pr_cards[s_b.editing_pr_idx], false);
+    }
     s_b.editing_idx = -1;
+    s_b.editing_pr_idx = -1;
 }

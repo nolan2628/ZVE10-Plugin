@@ -194,6 +194,187 @@ bool zvp_bridge_wb_read(zvp_wb_state_t *out)
     out->shift_gm = shift1;  /* 真机标定：第 5 个出参 = G-M 轴 */
     return true;
 }
+
+typedef int  (*zvp_ds_read_t)(int id, void *buf);
+typedef void (*zvp_iso_ctor_t)(void *self);
+typedef void (*zvp_iso_dtor_t)(void *self);
+typedef int  (*zvp_iso_get_t)(void *self, void *product,
+                              int *out_cur, int *out_min, int *out_max,
+                              int def_iso);
+typedef int  (*zvp_iso_to_int_t)(int iso_enum);
+
+typedef int  (*zvp_iso_get_dm_t)(void);
+
+static struct {
+    bool             probed;
+    zvp_ds_read_t    ds_read;
+    zvp_iso_ctor_t   iso_ctor;
+    zvp_iso_dtor_t   iso_dtor;
+    zvp_iso_get_t    iso_get;
+    zvp_iso_to_int_t iso_to_int;
+    zvp_iso_get_dm_t iso_get_dm;
+} s_ft_tel;
+
+static void footer_tel_resolve(void)
+{
+    if (s_ft_tel.probed) {
+        return;
+    }
+    s_ft_tel.probed = true;
+    static const char k_vu2[] = "/usr/lib/viewUnified2.so";
+    uintptr_t vb = zvp_hal_find_module_base("viewUnified2.so");
+    if (!vb) {
+        return;
+    }
+    s_ft_tel.ds_read = (zvp_ds_read_t)zvp_hal_find_sym(
+        "_ZN11DataService4readE9DM_DATAIDPv", k_vu2);
+    s_ft_tel.iso_ctor = (zvp_iso_ctor_t)zvp_hal_find_sym(
+        "_ZN10WrapperIsoC1Ev", k_vu2);
+    s_ft_tel.iso_dtor = (zvp_iso_dtor_t)zvp_hal_find_sym(
+        "_ZN18WrapperSettingUtilD1Ev", k_vu2);
+    s_ft_tel.iso_get = (zvp_iso_get_t)zvp_hal_find_sym(
+        "_ZN10WrapperIso9getIsoNewEP15ViewBaseProductPNS_11WRAPPER_ISOES3_S3_S2_", k_vu2);
+    s_ft_tel.iso_to_int = (zvp_iso_to_int_t)zvp_hal_find_sym(
+        "_ZN14CmnViewIsoUtil11getISOtoIntEi", k_vu2);
+
+    /* CmnViewIsoUtil::getISO() reads Prop(0xb, 0x48, 0x1f4) directly without
+     * WrapperIso::getIsoNew()'s convertModelToProcIso -2 step shift. */
+    static const uint8_t k_sig_iso_dm[8] = {
+        0x90u, 0xb5u, 0x87u, 0xb0u, 0x00u, 0xafu, 0x00u, 0x21u
+    };
+    if (memcmp((const void *)(vb + 0x005bc3c0u), k_sig_iso_dm, 8u) == 0) {
+        s_ft_tel.iso_get_dm = (zvp_iso_get_dm_t)(vb + 0x005bc3c1u);
+    }
+}
+
+static int wrapper_iso_to_int(int w)
+{
+    static const int k_4b_6e[36] = {
+        12, 16, 32, 50, 80,
+        100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
+        1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000,
+        10000, 12800, 16000, 20000, 25600, 32000, 40000, 51200, 64000, 80000,
+        102400
+    };
+    if (w == 0x01 || w == 0x22 || w == 0x6f) return 0; /* AUTO */
+    if (w >= 0x4b && w <= 0x6e) return k_4b_6e[w - 0x4b];
+    if (w == 0x70) return 100;
+    if (w == 0x71) return 200;
+    if (w == 0x72) return 400;
+    switch (w) {
+    case 0x03: return 25600;
+    case 0x04: return 51200;
+    case 0x05: return 102400;
+    case 0x0b: return 128000;
+    case 0x0c: return 160000;
+    case 0x0d: return 204800;
+    case 0x0e: return 256000;
+    case 0x0f: return 320000;
+    case 0x10: return 409600;
+    default:   return -1;
+    }
+}
+
+void zvp_bridge_read_footer_telemetry(zvp_footer_telemetry_t *out)
+{
+    if (!out) {
+        return;
+    }
+    snprintf(out->shutter, sizeof(out->shutter), "--");
+    snprintf(out->aperture, sizeof(out->aperture), "--");
+    snprintf(out->iso, sizeof(out->iso), "--");
+    snprintf(out->wb, sizeof(out->wb), "--");
+
+    footer_tel_resolve();
+
+    if (s_ft_tel.ds_read) {
+        uint8_t buf[64];
+        memset(buf, 0, sizeof(buf));
+        (void)s_ft_tel.ds_read(1, buf);
+        uint16_t valid_s = (uint16_t)(buf[14] | ((uint16_t)buf[15] << 8));
+        uint16_t num = (uint16_t)(buf[0] | ((uint16_t)buf[1] << 8));
+        uint16_t denom = (uint16_t)(buf[2] | ((uint16_t)buf[3] << 8));
+        if (valid_s == 1u && num > 0u && denom > 0u && num != 0xffffu) {
+            if (denom == 1u) {
+                snprintf(out->shutter, sizeof(out->shutter), "%u\"", (unsigned)num);
+            } else if (num >= denom) {
+                uint32_t x10 = ((uint32_t)num * 10u + (uint32_t)denom / 2u) / (uint32_t)denom;
+                if ((x10 % 10u) == 0u) {
+                    snprintf(out->shutter, sizeof(out->shutter), "%u\"", (unsigned)(x10 / 10u));
+                } else {
+                    snprintf(out->shutter, sizeof(out->shutter), "%u.%u\"",
+                             (unsigned)(x10 / 10u), (unsigned)(x10 % 10u));
+                }
+            } else {
+                uint32_t d = ((uint32_t)denom + (uint32_t)num / 2u) / (uint32_t)num;
+                if (d < 1u) d = 1u;
+                snprintf(out->shutter, sizeof(out->shutter), "1/%u", (unsigned)d);
+            }
+        }
+
+        memset(buf, 0, sizeof(buf));
+        (void)s_ft_tel.ds_read(0, buf);
+        uint16_t valid_a = (uint16_t)(buf[10] | ((uint16_t)buf[11] << 8));
+        uint16_t f_x100 = (uint16_t)(buf[0] | ((uint16_t)buf[1] << 8));
+        if (valid_a != 0u && f_x100 > 0u && f_x100 != 0xffffu) {
+            if ((f_x100 % 100u) == 0u) {
+                snprintf(out->aperture, sizeof(out->aperture), "F%u", (unsigned)(f_x100 / 100u));
+            } else if ((f_x100 % 10u) == 0u) {
+                snprintf(out->aperture, sizeof(out->aperture), "F%u.%u",
+                         (unsigned)(f_x100 / 100u), (unsigned)((f_x100 / 10u) % 10u));
+            } else {
+                snprintf(out->aperture, sizeof(out->aperture), "F%u.%02u",
+                         (unsigned)(f_x100 / 100u), (unsigned)(f_x100 % 100u));
+            }
+        }
+    }
+
+    bool iso_done = false;
+    if (s_ft_tel.iso_get_dm && s_ft_tel.iso_to_int) {
+        int dm = s_ft_tel.iso_get_dm();
+        if (dm >= 0 && dm != 0x2a) {
+            int val = s_ft_tel.iso_to_int(dm);
+            if (val > 0) {
+                snprintf(out->iso, sizeof(out->iso), "ISO %d", val);
+                iso_done = true;
+            } else if (val == 0 && (dm == 0x00 || dm == 0x3a)) {
+                snprintf(out->iso, sizeof(out->iso), "AUTO");
+                iso_done = true;
+            }
+        }
+    }
+
+    if (!iso_done && s_ft_tel.iso_ctor && s_ft_tel.iso_dtor && s_ft_tel.iso_get) {
+        _Alignas(8) uint8_t iso_w[64];
+        memset(iso_w, 0, sizeof(iso_w));
+        int cur = -1, mn = -1, mx = -1;
+        s_ft_tel.iso_ctor(iso_w);
+        int rc = s_ft_tel.iso_get(iso_w, NULL, &cur, &mn, &mx, 0x01);
+        s_ft_tel.iso_dtor(iso_w);
+        if (rc >= 0 && cur >= 0) {
+            int val = wrapper_iso_to_int(cur);
+            if (val < 0 && s_ft_tel.iso_to_int) {
+                val = s_ft_tel.iso_to_int(cur);
+            }
+            if (val > 0) {
+                snprintf(out->iso, sizeof(out->iso), "ISO %d", val);
+            } else if (val == 0) {
+                snprintf(out->iso, sizeof(out->iso), "AUTO");
+            }
+        }
+    }
+
+    zvp_wb_state_t wb;
+    if (zvp_bridge_wb_read(&wb) && wb.valid) {
+        if (wb.kelvin > 0) {
+            snprintf(out->wb, sizeof(out->wb), "%dK", wb.kelvin);
+        } else if (wb.mode == 1) {
+            snprintf(out->wb, sizeof(out->wb), "AWB");
+        } else {
+            snprintf(out->wb, sizeof(out->wb), "WB %d", wb.mode);
+        }
+    }
+}
 #else
 bool zvp_bridge_wb_read(zvp_wb_state_t *out)
 {
@@ -201,6 +382,17 @@ bool zvp_bridge_wb_read(zvp_wb_state_t *out)
         memset(out, 0, sizeof(*out));
     }
     return false;
+}
+
+void zvp_bridge_read_footer_telemetry(zvp_footer_telemetry_t *out)
+{
+    if (!out) {
+        return;
+    }
+    snprintf(out->shutter, sizeof(out->shutter), "1/50");
+    snprintf(out->aperture, sizeof(out->aperture), "F1.8");
+    snprintf(out->iso, sizeof(out->iso), "ISO 800");
+    snprintf(out->wb, sizeof(out->wb), "5600K");
 }
 #endif /* !ZVP_HOST_TEST */
 
@@ -705,6 +897,10 @@ int zvp_bridge_init_lut_ops(zvp_lut_platform_ops_t *out_lut_ops)
     out_lut_ops->legacy_v1_bundle_data = g_zvp_zplook_legacy_v1_blob;
     out_lut_ops->legacy_v1_bundle_len  = G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE; /* V1Fuji 11 款富士滤镜 */
 #endif
+#if ZVP_FEAT_LUT_ARRI_LOGC
+    out_lut_ops->arri_logc_bundle_data = g_zvp_zplook_arri_logc_blob;
+    out_lut_ops->arri_logc_bundle_len  = G_ZVP_ZPLOOK_ARRI_LOGC_BLOB_SIZE; /* ARRI LogC3 / LogC4 */
+#endif
     out_lut_ops->remove_file         = zvp_hal_remove_file;
     out_lut_ops->apply_yap_grain     = lut_plat_apply_yap_grain;
     out_lut_ops->apply_dcv_mode      = lut_plat_apply_dcv_mode;
@@ -1062,12 +1258,24 @@ int zvp_bridge_sync_movie_rec_preset(zvp_movie_spec_t spec)
     if (spec == ZVP_MOVIE_SPEC_STOCK) {
         return zvp_bridge_restore_movie_rec_snapshot();
     }
-    if (spec < ZVP_MOVIE_SPEC_4K_30P || spec > ZVP_MOVIE_SPEC_HD_30P) {
+    if (spec < ZVP_MOVIE_SPEC_4K_30P || spec > ZVP_MOVIE_SPEC_HD_5060P) {
         return -EINVAL;
     }
     if (zvp_hal_is_movie_recording()) {
         zvp_logf("[movie_sync] skip spec=%u: camera is recording", (unsigned)spec);
         return -EBUSY;
+    }
+    bool is_mr = zvp_hal_is_mr_mode();
+    if (spec == ZVP_MOVIE_SPEC_HD_5060P) {
+        if (movie_snap_load_persisted() == 0) {
+            (void)zvp_bridge_restore_movie_rec_snapshot();
+        }
+        if (movie_current_is_hd(is_mr)) {
+            zvp_logf("[movie_sync] spec=HD_5060P: camera already at XAVC S HD (mr=%d)", is_mr ? 1 : 0);
+            return 0;
+        }
+        zvp_logf("[movie_sync] abort spec=HD_5060P: camera not in XAVC S HD (mr=%d)", is_mr ? 1 : 0);
+        return -ENOTSUP;
     }
 
     /* Issue #115：必须先读取并校验 TV 制式；读取失败/非法值一律中止，不得回落到固定表 */
@@ -1079,7 +1287,6 @@ int zvp_bridge_sync_movie_rec_preset(zvp_movie_spec_t spec)
         return -ENOSYS;
     }
     bool is_ntsc = (tv_sys == 1u);
-    bool is_mr   = zvp_hal_is_mr_mode();
 
     if (movie_already_at_spec(spec, is_mr)) {
         zvp_logf("[movie_sync] already matched spec=%u (%s, mr=%d)",
@@ -1262,6 +1469,9 @@ int zvp_bridge_movie_spec_incompatible(uint8_t hires_mode, uint8_t og_mode)
     uint8_t tv_sys = 0u;
     bool tv_ok = movie_read_u8(ZVP_BKID_MV_TV_SYS, true, &tv_sys);
     bool is_ntsc = (tv_ok && tv_sys == 1u);
+    if (need == ZVP_MOVIE_SPEC_HD_5060P) {
+        return is_hd ? 0 : 1;
+    }
     if (need == ZVP_MOVIE_SPEC_HD_24P || need == ZVP_MOVIE_SPEC_HD_30P) {
         if (!is_hd) {
             return 1; /* 例如 OpenGate 生效时手动切回 4K */
@@ -1282,6 +1492,39 @@ int zvp_bridge_movie_spec_incompatible(uint8_t hires_mode, uint8_t og_mode)
         return 0;
     }
     return 0;
+}
+
+bool zvp_bridge_is_photo_or_non_movie(bool *out_known)
+{
+    if (zvp_hal_is_movie_recording()) {
+        if (out_known) {
+            *out_known = true;
+        }
+        return false;
+    }
+    bool mv_known = false;
+    bool is_movie = zvp_hal_is_movie_mode(&mv_known);
+    uint8_t cat = 0u;
+    bool has_cat = movie_read_u8(0x01071D27u, false, &cat);
+    if (mv_known) {
+        if (out_known) {
+            *out_known = true;
+        }
+        if (has_cat && cat != 1u) {
+            return true;
+        }
+        return !is_movie;
+    }
+    if (has_cat) {
+        if (out_known) {
+            *out_known = true;
+        }
+        return cat != 1u;
+    }
+    if (out_known) {
+        *out_known = false;
+    }
+    return false;
 }
 
 void zvp_bridge_drop_movie_rec_snapshot(void)
@@ -1651,6 +1894,115 @@ int zvp_bridge_focus_drive_step(bool near_to_far, int drive_speed, int *out_nati
     return rc;
 #else
     (void)near_to_far;
+    (void)drive_speed;
+    return -ENOSYS;
+#endif
+}
+
+bool zvp_bridge_read_zoom_state(bool *out_mode_valid,
+                                uint8_t *out_mode,
+                                bool *out_mag_valid,
+                                int32_t *out_mag_x100,
+                                bool *out_dgtl_area)
+{
+    if (out_mode_valid) *out_mode_valid = false;
+    if (out_mode) *out_mode = 0u;
+    if (out_mag_valid) *out_mag_valid = false;
+    if (out_mag_x100) *out_mag_x100 = 100;
+    if (out_dgtl_area) *out_dgtl_area = false;
+
+#if !defined(ZVP_HOST_TEST)
+    int val = 0;
+    if (zvp_hal_model_query_int(ZVP_SONY_MODEL_CAMERA_VIEW, ZVP_SONY_INFO_ZOOM_STATE,
+                                ZVP_SONY_PKEY_ZOOM_MAG, &val) && val > 0) {
+        if (out_mag_x100) *out_mag_x100 = val;
+        if (out_mag_valid) *out_mag_valid = true;
+    }
+    if (zvp_hal_model_query_int(ZVP_SONY_MODEL_CAMERA_VIEW, ZVP_SONY_INFO_ZOOM_STATE,
+                                ZVP_SONY_PKEY_ZOOM_AREA, &val)) {
+        if (out_dgtl_area) *out_dgtl_area = (val != 0);
+    }
+    bool mv_known = false;
+    bool is_movie = zvp_hal_is_movie_mode(&mv_known);
+    int rmid = (mv_known && is_movie) ? zvp_hal_movie_model_id() : zvp_hal_still_rec_model_id();
+    if (zvp_hal_model_query_int(rmid, ZVP_SONY_INFO_ZOOM_RANGE, ZVP_SONY_PKEY_ZOOM_RANGE, &val)) {
+        /* 0x2BF: 2=Optical Only, 0=Clear Image Zoom, 1=Digital Zoom */
+        uint8_t ui_mode = (val == 0) ? 1u : (val == 1) ? 2u : 0u;
+        if (out_mode) *out_mode = ui_mode;
+        if (out_mode_valid) *out_mode_valid = true;
+    } else {
+        uint8_t bk_val = 0u;
+        uint32_t bkid = (mv_known && is_movie) ? 0x01071D3Bu : 0x01071D3Cu;
+        if (movie_read_u8(bkid, false, &bk_val)) {
+            /* 0x01071D3B/C backup: 0=ClearImg, 1=Digital, 2=Optical (per 0x00741940) */
+            uint8_t ui_mode = (bk_val == 0u) ? 1u : (bk_val == 1u) ? 2u : 0u;
+            if (out_mode) *out_mode = ui_mode;
+            if (out_mode_valid) *out_mode_valid = true;
+        }
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
+int zvp_bridge_set_zoom_range_mode(uint8_t range_mode)
+{
+#if !defined(ZVP_HOST_TEST)
+    if (range_mode > 2u) {
+        return -EINVAL;
+    }
+    /* UI range_mode (0=Optical, 1=ClearImg, 2=Digital) -> 0x2BF (2, 0, 1) */
+    const int k_prop[3] = { 2, 0, 1 };
+    const unsigned long key = ZVP_SONY_PKEY_ZOOM_RANGE;
+    const int val = k_prop[range_mode];
+    bool mv_known = false;
+    bool is_movie = zvp_hal_is_movie_mode(&mv_known);
+    int rmid = (mv_known && is_movie) ? zvp_hal_movie_model_id() : zvp_hal_still_rec_model_id();
+    int nrc = 0;
+    int rc = zvp_hal_model_exec_ints(false, rmid, ZVP_SONY_EXEC_ZOOM_RANGE, 1u, &key, &val, &nrc);
+    uint32_t bkid = (mv_known && is_movie) ? 0x01071D3Bu : 0x01071D3Cu;
+    uint32_t bval = (uint32_t)val;
+    (void)zvp_hal_mwrap_bk_write((int)bkid, &bval);
+    zvp_logf("[abz] set_range mode=%u -> mid=0x%X 0x2BF=%d rc=%d nrc=%d",
+             (unsigned)range_mode, rmid, val, rc, nrc);
+    return (rc == 0) ? 0 : rc;
+#else
+    (void)range_mode;
+    return -ENOSYS;
+#endif
+}
+
+int zvp_bridge_zoom_drive_step(uint8_t dir, int drive_speed, int *out_native_rc)
+{
+    if (out_native_rc) {
+        *out_native_rc = 0;
+    }
+#if !defined(ZVP_HOST_TEST)
+    int nrc = 0;
+    int rc = 0;
+    if (dir == 0u) {
+        const unsigned long keys[2] = { ZVP_SONY_PKEY_ZOOM_DIR, ZVP_SONY_PKEY_ZOOM_SPD };
+        const int vals[2] = { 0, 0 };
+        rc = zvp_hal_model_exec_ints(false, ZVP_SONY_MODEL_CAMERA_VIEW,
+                                     ZVP_SONY_EXEC_ZOOM_TRIGGER, 2u, keys, vals, &nrc);
+    } else {
+        const unsigned long keys[4] = {
+            ZVP_SONY_PKEY_ZOOM_DIR,
+            ZVP_SONY_PKEY_ZOOM_FIXED,
+            ZVP_SONY_PKEY_ZOOM_SPD,
+            ZVP_SONY_PKEY_ZOOM_SPD2
+        };
+        const int vals[4] = { (int)dir, 0, drive_speed, drive_speed };
+        rc = zvp_hal_model_exec_ints(false, ZVP_SONY_MODEL_CAMERA_VIEW,
+                                     ZVP_SONY_EXEC_ZOOM_TRIGGER, 4u, keys, vals, &nrc);
+    }
+    if (out_native_rc) {
+        *out_native_rc = nrc;
+    }
+    return rc;
+#else
+    (void)dir;
     (void)drive_speed;
     return -ENOSYS;
 #endif

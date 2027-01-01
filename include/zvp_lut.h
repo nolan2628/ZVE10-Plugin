@@ -38,6 +38,7 @@ extern "C" {
 #define ZVP_LUT_CFG_VERSION_V3    3u
 #define ZVP_LUT_CFG_FLAG_LEGACY_V1 0x01u
 #define ZVP_LUT_CFG_FLAG_LEGACY_V2 0x02u
+#define ZVP_LUT_CFG_FLAG_ARRI_LOGC 0x04u
 #define ZVP_LUT_STRENGTH_MIN      1u          /* 10% */
 #define ZVP_LUT_STRENGTH_DEFAULT  10u         /* 100% */
 #define ZVP_LUT_STRENGTH_MAX      20u         /* 200% */
@@ -60,6 +61,7 @@ extern "C" {
 #define ZVP_LUT_EMBED_FUJI_SLOG3_PATH "__EMBEDDED_FUJI_SLOG3__"
 #define ZVP_LUT_EMBED_FUJI12_PATH     "__EMBEDDED_FUJI12__"
 #define ZVP_LUT_EMBED_ARRI10_PATH     "__EMBEDDED_ARRI10__"
+#define ZVP_LUT_EMBED_ARRI_LOGC_PATH  "__EMBEDDED_ARRI_LOGC__"
 
 #define ZVP_LUT_SD_MAX_ITEMS      16u
 #define ZVP_LUT_SD_NAME_LEN       64u
@@ -235,6 +237,8 @@ typedef struct zvp_lut_platform_ops {
     size_t      fuji12_bundle_len;
     const void *arri10_bundle_data;
     size_t      arri10_bundle_len;
+    const void *arri_logc_bundle_data;
+    size_t      arri_logc_bundle_len;
     int  (*remove_file)(const char *path);
     int  (*apply_yap_grain)(uint8_t level);
     int  (*apply_dcv_mode)(uint8_t mode);
@@ -244,7 +248,7 @@ typedef struct zvp_lut_ctx {
     bool     initialized;
     bool     bundle_ready;
     bool     bundle_from_embedded;
-    uint8_t  active_embed_kind; /* 0=外置, 1=内置V3默认, 2=内置富士12, 3=内置阿莱10, 4=内置V1Fuji, 5=旧V2(已移除), 6=旧富士SL3(已移除) */
+    uint8_t  active_embed_kind; /* 0=外置, 1=内置V3默认, 2=内置富士12, 3=内置阿莱10, 4=内置V1Fuji, 5=旧V2(已移除), 6=旧富士SL3(已移除), 7=内置ARRI LogC */
     bool     hook_installed;
     bool     cfg_dirty;
 

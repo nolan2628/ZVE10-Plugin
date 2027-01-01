@@ -62,7 +62,7 @@ extern "C" {
 #define ZVP_OPENGATE_ORIL_DATA_VA       0x64560700u /* ZV-E10 2.02/2.03 av-cam.bin */
 #define ZVP_OPENGATE_ORIL_DATA_SZ       0x000D7A20u
 
-#define ZVP_OPENGATE_SITE_COUNT         26u
+#define ZVP_OPENGATE_SITE_COUNT         43u
 #define ZVP_OPENGATE_MAX_SITE_BYTES     4u
 
 /* ZV-E10 2.03 libmpr.so :: mp4_tkhd_payload_serializer 偏移与 16.16 定点宽高常量 */
@@ -78,18 +78,25 @@ typedef enum zvp_opengate_mode {
     /* 保留 1..3 空槽以保持 zvp_prefs.bin 历史枚举值 0 / 4 / 5 布局兼容 */
     ZVP_OPENGATE_MODE_OG32_24P = 4,     /* 3:2 OpenGate 24p (Mode 10 + SyncRCCalc 3:2 + LCD 反挤压 + V=2425) */
     ZVP_OPENGATE_MODE_OG32_30P = 5,     /* 3:2 OpenGate 25/30p (Mode 10 + SyncRCCalc 3:2 + LCD 反挤压) */
-    ZVP_OPENGATE_MODE_COUNT = 6,
+    ZVP_OPENGATE_MODE_OG32_50P = 6,     /* [Experimental] 3:2 OpenGate 50p (PAL Mode 10 + SEL_7c0 + HD row 11 SAR 27:32) */
+    ZVP_OPENGATE_MODE_OG32_60P = 7,     /* [Experimental] 3:2 OpenGate 60p (NTSC Mode 10 + SEL_7c0 + HD row 10 SAR 27:32) */
+    ZVP_OPENGATE_MODE_COUNT = 8,
     /* 兼容旧符号别名 */
     ZVP_OPENGATE_MODE_BINNING_24P = ZVP_OPENGATE_MODE_OG32_24P,
     ZVP_OPENGATE_MODE_BINNING_30P = ZVP_OPENGATE_MODE_OG32_30P
 } zvp_opengate_mode_t;
 
 typedef enum zvp_opengate_group {
-    ZVP_OPENGATE_GRP_MODE10    = 1, /* Group B: SEL24/25/30 -> 0x44 (13 位点) */
-    ZVP_OPENGATE_GRP_TIMING24P = 2, /* Group C: Mode 10 V=2425 (4 位点，仅 24p 启用) */
-    ZVP_OPENGATE_GRP_SYNCRC32  = 3, /* Group S: SyncRCCalc tbb[0] 16:9 -> 3:2 (1 位点，0x0394DE4E) */
-    ZVP_OPENGATE_GRP_LCD_DESQ  = 4, /* Group L: VphCalcPanelAutoAspectBars LCD 3:2 反挤压 (2 位点) */
-    ZVP_OPENGATE_GRP_SPS_SAR32 = 5  /* Group V: config_start_param_avc HD rows 12/13/14 SPS VUI SAR 27:32 (6 位点) */
+    ZVP_OPENGATE_GRP_MODE10         = 1, /* Group B: SEL24/25/30 -> 0x44 (13 位点) */
+    ZVP_OPENGATE_GRP_TIMING24P      = 2, /* Group C: Mode 10 NTSC/PAL V1/V2 (4 位点: 24p=2425, 50p=1385, 60p=1349) */
+    ZVP_OPENGATE_GRP_SYNCRC32       = 3, /* Group S: SyncRCCalc tbb[0] 16:9 -> 3:2 (1 位点，0x0394DE4E) */
+    ZVP_OPENGATE_GRP_LCD_DESQ       = 4, /* Group L: VphCalcPanelAutoAspectBars LCD 3:2 反挤压 (2 位点) */
+    ZVP_OPENGATE_GRP_SPS_SAR32      = 5, /* Group V: config_start_param_avc HD rows 12/13/14 SPS VUI SAR 27:32 (6 位点) */
+    ZVP_OPENGATE_GRP_MODE10_5060    = 6, /* Group B2: SEL_7c0 r0==4 (50/60p) -> 0x44 Mode 10 (4 位点) */
+    ZVP_OPENGATE_GRP_SPS_SAR32_5060 = 7, /* Group V2: HD rows 10/11 (59.94p/50p) SPS VUI SAR 27:32 (4 位点) */
+    ZVP_OPENGATE_GRP_TIMING50P      = 8, /* Group C2: Mode 10 PAL H=520 / clk=0x148101 (4 位点) */
+    ZVP_OPENGATE_GRP_TIMING60P      = 9, /* Group C3: Mode 10 NTSC H=445 (2 位点，沿用 0x116101) */
+    ZVP_OPENGATE_GRP_T4_MULT2_5060  = 10 /* Group T4: T4[10]+0x08 readout mult 1 -> 2 (1 位点，0x03E786B4) */
 } zvp_opengate_group_t;
 
 typedef enum zvp_opengate_err {
@@ -187,7 +194,9 @@ int zvp_opengate_shutdown(zvp_opengate_ctx_t *ctx);
 static inline zvp_opengate_mode_t zvp_opengate_sanitize_mode(uint8_t raw_mode)
 {
     if (raw_mode == (uint8_t)ZVP_OPENGATE_MODE_OG32_24P ||
-        raw_mode == (uint8_t)ZVP_OPENGATE_MODE_OG32_30P) {
+        raw_mode == (uint8_t)ZVP_OPENGATE_MODE_OG32_30P ||
+        raw_mode == (uint8_t)ZVP_OPENGATE_MODE_OG32_50P ||
+        raw_mode == (uint8_t)ZVP_OPENGATE_MODE_OG32_60P) {
         return (zvp_opengate_mode_t)raw_mode;
     }
     return ZVP_OPENGATE_MODE_OFF;

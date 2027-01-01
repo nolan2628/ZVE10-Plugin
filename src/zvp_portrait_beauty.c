@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "zvp_portrait_beauty.h"
 #include "zvp_double_exp.h"
+#include "zvp_i18n.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -2749,7 +2750,8 @@ int zvp_pb_init(const zvp_pb_ops_t *ops)
     }
 #endif
     memset(&s_status, 0, sizeof(s_status));
-    snprintf(s_status.status_msg, sizeof(s_status.status_msg), "就绪");
+    snprintf(s_status.status_msg, sizeof(s_status.status_msg), "%s",
+             ZVP_TR("就绪", "Ready", "Sẵn sàng", "待機", "พร้อม", "Siap", "就緒"));
     s_auto_pending = false;
     __atomic_store_n(&s_quiescing, false, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s_mu);
@@ -2840,7 +2842,8 @@ int zvp_pb_start_job(const char *src_path, const zvp_pb_face_t *opt_face)
         pthread_mutex_lock(&s_mu);
         s_status.state = ZVP_PB_ERROR;
         s_status.last_rc = -2;
-        snprintf(s_status.status_msg, sizeof(s_status.status_msg), "未找到照片，请先拍照或回放");
+        snprintf(s_status.status_msg, sizeof(s_status.status_msg), "%s",
+                 ZVP_TR("未找到照片，请先拍照或回放", "No photo found", "Chưa có ảnh", "写真なし", "ไม่พบภาพ", "Foto kosong", "未找到照片"));
         pthread_mutex_unlock(&s_mu);
         return -2;
     }
@@ -2864,7 +2867,8 @@ int zvp_pb_start_job(const char *src_path, const zvp_pb_face_t *opt_face)
     s_status.busy = true;
     s_status.state = ZVP_PB_RUNNING;
     snprintf(s_status.last_src_path, sizeof(s_status.last_src_path), "%s", resolved);
-    snprintf(s_status.status_msg, sizeof(s_status.status_msg), "美化处理中...");
+    snprintf(s_status.status_msg, sizeof(s_status.status_msg), "%s",
+             ZVP_TR("美化处理中...", "Processing...", "Đang xử lý...", "処理中...", "กำลังประมวลผล...", "Memproses...", "美化處理中..."));
     s_worker_running = true;
 
     pthread_attr_t attr;
@@ -2878,7 +2882,8 @@ int zvp_pb_start_job(const char *src_path, const zvp_pb_face_t *opt_face)
         s_status.busy = false;
         s_status.state = ZVP_PB_ERROR;
         s_status.last_rc = trc;
-        snprintf(s_status.status_msg, sizeof(s_status.status_msg), "创建线程失败 %d", trc);
+        snprintf(s_status.status_msg, sizeof(s_status.status_msg),
+                 ZVP_TR("创建线程失败 %d", "Thread error %d", "Lỗi luồng %d", "スレッド失敗 %d", "สร้างเธรดพลาด %d", "Gagal thread %d", "建立執行緒失敗 %d"), trc);
         free(job);
         pthread_mutex_unlock(&s_mu);
         return trc;

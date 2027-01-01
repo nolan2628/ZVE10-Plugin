@@ -25,12 +25,16 @@ on:
           - ja
           - th
           - id
+      runner:
+        description: "GitHub Runner OS (switch if one queue is busy)"
+        type: choice
+        required: true
+        default: "ubuntu-22.04"
+        options:
+          - ubuntu-22.04
+          - ubuntu-24.04
       feat_lut:
         description: "[滤镜] 色彩滤镜引擎与左滑抽屉 (含 V3 70 款内置滤镜)"
-        type: boolean
-        default: true
-      feat_lut_legacy_v1:
-        description: "[滤镜] 内置 V1Fuji 11 款富士滤镜包 (依赖 LUT，约占 29 KB)"
         type: boolean
         default: true
       feat_color_cal:
@@ -84,21 +88,13 @@ on:
       feat_zoom_lever:
         description: "[操控] 变焦拨杆 W/T 重映射与虚拟模式拨盘"
         type: boolean
-        default: false
+        default: true
       feat_wifi5g:
         description: "[系统] 中国区 5GHz Wi-Fi 解锁"
         type: boolean
         default: false
       feat_file_share:
         description: "[系统] 无线文件共享 (HTTP 扫码相册 / FTP 推图)"
-        type: boolean
-        default: false
-      feat_video_meta:
-        description: "[影像] 录像元数据 Sidecar JSON 输出 (依赖变焦拨杆/PP状态读取)"
-        type: boolean
-        default: false
-      feat_filter_log:
-        description: "[影像] 拍照滤镜记录 ([cap] 日志与 SD 卡 /ZVP/filter_log.csv)"
         type: boolean
         default: false
       feat_rec_lock:
@@ -121,19 +117,16 @@ on:
         description: "[工具] A-B 自动拉焦浮窗与工具页入口 (依赖变焦拨杆)"
         type: boolean
         default: false
-      enable_raw14_patch:
-        description: "[影像] RAW 位深运行期补丁 (12/14-bit)"
-        type: boolean
-        default: false
-      enable_awb_patch:
-        description: "[影像] 白平衡优化运行期补丁 (AWB 氛围/白色优先)"
-        type: boolean
-        default: false
+      extra_options:
+        description: "[可选] 附加模块(空格分隔): lut_v1(V1滤镜) arri_logc(ARRI LogC) vmeta(元数据) flog(滤镜日志) raw14(RAW位深) awb(AWB优化)"
+        type: string
+        required: false
+        default: "lut_v1 arri_logc"
 
 jobs:
   build:
     name: Build (${{ inputs.profile }} / ${{ inputs.language }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
 
     steps:
       - name: Checkout repository
@@ -146,8 +139,9 @@ jobs:
 
       - name: Install ARM soft-float toolchain & tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          APT_OPTS="-o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3"
+          sudo apt-get $APT_OPTS update
+          sudo apt-get $APT_OPTS install -y --no-install-recommends \
             gcc-arm-linux-gnueabi \
             g++-arm-linux-gnueabi \
             cmake \
@@ -160,7 +154,6 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           LANG_CODE: ${{ inputs.language }}
           F_LUT: ${{ inputs.feat_lut }}
-          F_LUT_LEGACY_V1: ${{ inputs.feat_lut_legacy_v1 }}
           F_COLOR_CAL: ${{ inputs.feat_color_cal }}
           F_NATIVE_TOUCH: ${{ inputs.feat_native_touch }}
           F_PALETTE: ${{ inputs.feat_palette }}
@@ -176,17 +169,21 @@ jobs:
           F_ZOOM_LEVER: ${{ inputs.feat_zoom_lever }}
           F_WIFI5G: ${{ inputs.feat_wifi5g }}
           F_FILE_SHARE: ${{ inputs.feat_file_share }}
-          F_VIDEO_META: ${{ inputs.feat_video_meta }}
-          F_FILTER_LOG: ${{ inputs.feat_filter_log }}
           F_REC_LOCK: ${{ inputs.feat_rec_lock }}
           F_CRAW: ${{ inputs.feat_craw }}
           F_BEAUTY_PROBE: ${{ inputs.feat_beauty_probe }}
           F_LIVE_PHOTO: ${{ inputs.feat_live_photo }}
           F_RACK_FOCUS: ${{ inputs.feat_rack_focus }}
-          E_RAW14: ${{ inputs.enable_raw14_patch }}
-          E_AWB: ${{ inputs.enable_awb_patch }}
+          EXTRA_OPTS: ${{ inputs.extra_options }}
         run: |
           to_onoff() { [ "$1" = "true" ] && echo "ON" || echo "OFF"; }
+          has_extra() { case " ${EXTRA_OPTS} " in *" $1 "*) echo "ON" ;; *) echo "OFF" ;; esac; }
+          F_LUT_LEGACY_V1="$(has_extra lut_v1)"
+          F_LUT_ARRI_LOGC="$(has_extra arri_logc)"
+          F_VIDEO_META="$(has_extra vmeta)"
+          F_FILTER_LOG="$(has_extra flog)"
+          E_RAW14="$(has_extra raw14)"
+          E_AWB="$(has_extra awb)"
 
           LANG_ARGS="-DZVP_LANG_EN=OFF -DZVP_LANG_VI=OFF -DZVP_LANG_JA=OFF -DZVP_LANG_TH=OFF -DZVP_LANG_ID=OFF -DZVP_LANG_TW=OFF"
           if [ "$LANG_CODE" = "en" ]; then
@@ -207,7 +204,8 @@ jobs:
           if [ "$PROFILE" = "CUSTOM" ]; then
             FEAT_ARGS="$(cat <<EOF
           -DZVP_FEAT_LUT=$(to_onoff "$F_LUT")
-          -DZVP_FEAT_LUT_LEGACY_V1=$(to_onoff "$F_LUT_LEGACY_V1")
+          -DZVP_FEAT_LUT_LEGACY_V1=${F_LUT_LEGACY_V1}
+          -DZVP_FEAT_LUT_ARRI_LOGC=${F_LUT_ARRI_LOGC}
           -DZVP_FEAT_COLOR_CAL=$(to_onoff "$F_COLOR_CAL")
           -DZVP_FEAT_NATIVE_TOUCH=$(to_onoff "$F_NATIVE_TOUCH")
           -DZVP_FEAT_PALETTE=$(to_onoff "$F_PALETTE")
@@ -223,15 +221,15 @@ jobs:
           -DZVP_FEAT_ZOOM_LEVER=$(to_onoff "$F_ZOOM_LEVER")
           -DZVP_FEAT_WIFI5G=$(to_onoff "$F_WIFI5G")
           -DZVP_FEAT_FILE_SHARE=$(to_onoff "$F_FILE_SHARE")
-          -DZVP_FEAT_VIDEO_META=$(to_onoff "$F_VIDEO_META")
-          -DZVP_FEAT_FILTER_LOG=$(to_onoff "$F_FILTER_LOG")
+          -DZVP_FEAT_VIDEO_META=${F_VIDEO_META}
+          -DZVP_FEAT_FILTER_LOG=${F_FILTER_LOG}
           -DZVP_FEAT_REC_LOCK=$(to_onoff "$F_REC_LOCK")
           -DZVP_FEAT_CRAW=$(to_onoff "$F_CRAW")
           -DZVP_FEAT_BEAUTY_PROBE=$(to_onoff "$F_BEAUTY_PROBE")
           -DZVP_FEAT_LIVE_PHOTO=$(to_onoff "$F_LIVE_PHOTO")
           -DZVP_FEAT_RACK_FOCUS=$(to_onoff "$F_RACK_FOCUS")
-          -DZVP_ENABLE_RAW14_PATCH=$(to_onoff "$E_RAW14")
-          -DZVP_ENABLE_AWB_PATCH=$(to_onoff "$E_AWB")
+          -DZVP_ENABLE_RAW14_PATCH=${E_RAW14}
+          -DZVP_ENABLE_AWB_PATCH=${E_AWB}
           EOF
           )"
             FEAT_ARGS="$(echo "$FEAT_ARGS" | tr '\n' ' ')"

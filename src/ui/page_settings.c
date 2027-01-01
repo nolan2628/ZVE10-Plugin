@@ -4,32 +4,35 @@
 #define ZVP_WS_UI_AUTO_FLAG "/log/zvp_wifi_shell.auto"
 #endif
 
-typedef struct zvp_sys_ui_ctx {
-    lv_obj_t *card_temp;
-    lv_obj_t *badge_temp;
-    lv_obj_t *lbl_temp_badge;
-
+typedef enum {
+    ZVP_SYS_ITEM_FLIP = 0,
 #if ZVP_FEAT_WIFI5G
-    lv_obj_t *card_wifi;
-    lv_obj_t *badge_wifi;
-    lv_obj_t *lbl_wifi_badge;
-    lv_obj_t *lbl_wifi_desc;
+    ZVP_SYS_ITEM_WIFI,
 #endif
-
+    ZVP_SYS_ITEM_TEMP,
+    ZVP_SYS_ITEM_RESET,
+    ZVP_SYS_ITEM_INFO,
 #if ZVP_FEAT_WIFI_SHELL
-    lv_obj_t *card_wshell;
-    lv_obj_t *badge_wshell;
-    lv_obj_t *lbl_wshell_badge;
-    lv_obj_t *lbl_wshell_desc;
+    ZVP_SYS_ITEM_WSHELL,
 #endif
+    ZVP_SYS_ITEM_COUNT
+} zvp_sys_item_t;
 
-    lv_obj_t *btn_recovery;
-    lv_obj_t *lbl_rec_title;
-    lv_obj_t *lbl_rec_status;
-    lv_obj_t *lbl_gate;
+typedef struct zvp_sys_ui_ctx {
+    lv_obj_t        *list;
+    zvp_ui_v2_row_t  rows[ZVP_SYS_ITEM_COUNT];
 } zvp_sys_ui_ctx_t;
 
 static zvp_sys_ui_ctx_t s_sys;
+
+static void trigger_auto_flip_toggle(zvp_runtime_t *rt, const char *src)
+{
+    if (!rt) return;
+    zvp_input_set_auto_flip(&rt->input, !rt->input.auto_flip);
+    zvp_runtime_save_prefs();
+    zvp_logf("ui auto_flip(%s) -> %d", src ? src : "?", rt->input.auto_flip ? 1 : 0);
+    zvp_ui_refresh(&rt->ui);
+}
 
 #if ZVP_FEAT_WIFI5G
 static void trigger_wifi5g_toggle(zvp_runtime_t *rt, const char *src)
@@ -54,16 +57,6 @@ static void trigger_temp_toggle(zvp_runtime_t *rt, const char *src)
     zvp_ui_sync_overlay(&rt->ui);
 }
 
-static void on_temp_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (rt) {
-        zvp_ui_set_focus_obj(&rt->ui, s_sys.card_temp);
-        trigger_temp_toggle(rt, "touch");
-    }
-}
-
 #if ZVP_FEAT_WIFI_SHELL
 static void trigger_wshell_toggle(zvp_runtime_t *rt, const char *src)
 {
@@ -80,16 +73,6 @@ static void trigger_wshell_toggle(zvp_runtime_t *rt, const char *src)
              src ? src : "?", next ? 1 : 0, rc, (unsigned)rt->wifi_shell.state);
     zvp_ui_refresh(&rt->ui);
 }
-
-static void on_wshell_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (rt) {
-        zvp_ui_set_focus_obj(&rt->ui, s_sys.card_wshell);
-        trigger_wshell_toggle(rt, "touch");
-    }
-}
 #endif
 
 static void trigger_recovery(zvp_runtime_t *rt, const char *src)
@@ -105,25 +88,35 @@ static void trigger_recovery(zvp_runtime_t *rt, const char *src)
     zvp_ui_refresh(&rt->ui);
 }
 
+static void on_sys_row_press(void *ud)
+{
+    zvp_sys_item_t id = (zvp_sys_item_t)(uintptr_t)ud;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_sys.rows[id].row);
+    switch (id) {
+        case ZVP_SYS_ITEM_FLIP:
+            trigger_auto_flip_toggle(rt, "touch");
+            break;
 #if ZVP_FEAT_WIFI5G
-static void on_wifi_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (rt) {
-        zvp_ui_set_focus_obj(&rt->ui, s_sys.card_wifi);
-        trigger_wifi5g_toggle(rt, "touch");
-    }
-}
+        case ZVP_SYS_ITEM_WIFI:
+            trigger_wifi5g_toggle(rt, "touch");
+            break;
 #endif
-
-static void on_recovery_clicked(lv_event_t *e)
-{
-    (void)e;
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (rt) {
-        zvp_ui_set_focus_obj(&rt->ui, s_sys.btn_recovery);
-        trigger_recovery(rt, "touch");
+        case ZVP_SYS_ITEM_TEMP:
+            trigger_temp_toggle(rt, "touch");
+            break;
+        case ZVP_SYS_ITEM_RESET:
+            trigger_recovery(rt, "touch");
+            break;
+#if ZVP_FEAT_WIFI_SHELL
+        case ZVP_SYS_ITEM_WSHELL:
+            trigger_wshell_toggle(rt, "touch");
+            break;
+#endif
+        case ZVP_SYS_ITEM_INFO:
+        default:
+            break;
     }
 }
 
@@ -132,255 +125,140 @@ static void system_build(zvp_ui_t *ui, lv_obj_t *page)
     (void)ui;
     memset(&s_sys, 0, sizeof(s_sys));
 
-    lv_obj_t *root = page;
+    bool has_scroll = ((int)ZVP_SYS_ITEM_COUNT > 5);
+    s_sys.list = zvp_ui_v2_list_create(page, 0, 0, ZVP_SCREEN_WIDTH, 352, 8, has_scroll);
+
+    zvp_ui_v2_make_row(
+        s_sys.list,
+        ZVP_TR("屏幕翻转自适应", "Auto Flip 180°", "Tự xoay 180°", "180°反転自動追従", "กลับจอ 180° อัตโนมัติ", "Putar Layar 180°", "螢幕翻轉自適應"),
+        ZVP_TR("自动跟随当前翻折朝向", "Auto-follow LCD hinge", "Tự xoay theo màn hình", "液晶回転に追従", "ตามมุมจออัตโนมัติ", "Ikuti posisi layar", "自動跟隨目前翻轉方向"),
+        true, false, false, has_scroll,
+        on_sys_row_press, NULL, (void *)(uintptr_t)ZVP_SYS_ITEM_FLIP,
+        &s_sys.rows[ZVP_SYS_ITEM_FLIP]);
 
 #if ZVP_FEAT_WIFI5G
-    /* 1. 上排通栏：5GHz Wi-Fi (中国区) */
-    s_sys.card_wifi = lv_button_create(root);
-    lv_obj_set_pos(s_sys.card_wifi, 16, 8);
-    lv_obj_set_size(s_sys.card_wifi, 608, 92);
-    zvp_ui_style_m1_card(s_sys.card_wifi, false);
-    lv_obj_add_event_cb(s_sys.card_wifi, on_wifi_clicked, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *lt_wf = zvp_ui_make_label(s_sys.card_wifi,
-                                        ZVP_TR("5GHz Wi-Fi (中国区)", "5GHz Wi-Fi (CN)", "Wi-Fi 5GHz (CN)", "5GHz Wi-Fi (中国)", "5GHz Wi-Fi (จีน)", "5GHz Wi-Fi (CN)", "5GHz Wi-Fi (中國區)"),
-                                        &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lt_wf, 16, 12);
-    s_sys.badge_wifi = zvp_ui_make_m1_badge(s_sys.card_wifi, &s_sys.lbl_wifi_badge);
-    lv_obj_set_pos(s_sys.badge_wifi, 520, 14);
-
-    s_sys.lbl_wifi_desc = zvp_ui_make_label(s_sys.card_wifi, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sys.lbl_wifi_desc, 16, 52);
-    lv_obj_set_width(s_sys.lbl_wifi_desc, 576);
-    lv_label_set_long_mode(s_sys.lbl_wifi_desc, LV_LABEL_LONG_CLIP);
-    const int32_t temp_y = 108;
-#else
-    const int32_t temp_y = 8;
+    zvp_ui_v2_make_row(
+        s_sys.list,
+        ZVP_TR("5GHz Wi-Fi (中国区)", "5GHz Wi-Fi (CN)", "Wi-Fi 5GHz (CN)", "5GHz Wi-Fi (中国)", "5GHz Wi-Fi (จีน)", "5GHz Wi-Fi (CN)", "5GHz Wi-Fi (中國區)"),
+        ZVP_TR("开启 Wi-Fi 时激活 5GHz 频段", "Unlock 5GHz band when Wi-Fi starts", "Bật 5GHz khi mở Wi-Fi", "Wi-Fi 起動時に 5GHz 有効化", "เปิด 5GHz เมื่อใช้ Wi-Fi", "Buka pita 5GHz saat Wi-Fi aktif", "開啟 Wi-Fi 時啟用 5GHz 頻段"),
+        false, true, false, has_scroll,
+        on_sys_row_press, NULL, (void *)(uintptr_t)ZVP_SYS_ITEM_WIFI,
+        &s_sys.rows[ZVP_SYS_ITEM_WIFI]);
 #endif
 
-    /* 2. 温度浮窗（通栏） */
-    const int32_t temp_h = ZVP_FEAT_WIFI5G ? 46 : 56;
-    s_sys.card_temp = lv_button_create(root);
-    lv_obj_set_pos(s_sys.card_temp, 16, temp_y);
-    lv_obj_set_size(s_sys.card_temp, 608, temp_h);
-    zvp_ui_style_m1_card(s_sys.card_temp, false);
-    lv_obj_add_event_cb(s_sys.card_temp, on_temp_clicked, LV_EVENT_CLICKED, NULL);
+    zvp_ui_v2_make_row(
+        s_sys.list,
+        ZVP_TR("温度浮窗", "Temp Overlay", "Nhiệt độ", "温度表示", "แสดงอุณหภูมิ", "Info Suhu", "溫度浮窗"),
+        ZVP_TR("常显机身与电池温度 HUD", "Show live body & battery temperature HUD", "Hiện nhiệt độ thân / pin", "本体と電池の温度を表示", "แสดงอุณหภูมิตัวกล้อง/แบต", "Tampil suhu bodi & baterai", "常顯機身與電池溫度 HUD"),
+        true, false, false, has_scroll,
+        on_sys_row_press, NULL, (void *)(uintptr_t)ZVP_SYS_ITEM_TEMP,
+        &s_sys.rows[ZVP_SYS_ITEM_TEMP]);
 
-    lv_obj_t *lt_tp = zvp_ui_make_label(s_sys.card_temp,
-                                        ZVP_TR("温度浮窗 (常显机身/电源温度)", "Temp Overlay (Body / Battery)", "Nhiệt độ (Thân / Pin)", "温度表示 (本体/バッテリー)", "แสดงอุณหภูมิ (ตัว/แบต)", "Info Suhu (Bodi / Baterai)", "溫度浮窗 (常顯機身/電源溫度)"),
-                                        &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lt_tp, 16, (temp_h - 24) / 2);
-    s_sys.badge_temp = zvp_ui_make_m1_badge(s_sys.card_temp, &s_sys.lbl_temp_badge);
-    lv_obj_set_pos(s_sys.badge_temp, 520, (temp_h - 22) / 2);
+    zvp_ui_v2_make_row(
+        s_sys.list,
+        ZVP_TR("安全复位", "Safe Reset", "Đặt lại", "安全リセット", "รีเซ็ตปลอดภัย", "Reset Aman", "安全復位"),
+        ZVP_TR("恢复全部默认设置 (需连续确认两次)", "Restore all plugin defaults (Tap 2x to confirm)", "Chạm 2 lần để khôi phục", "全設定を初期化 (2回押しで確認)", "คืนค่าเดิมทั้งหมด (กด 2 ครั้ง)", "Pulihkan bawaan (Ketuk 2x)", "恢復全部預設設定 (需連續確認兩次)"),
+        false, true, false, has_scroll,
+        on_sys_row_press, NULL, (void *)(uintptr_t)ZVP_SYS_ITEM_RESET,
+        &s_sys.rows[ZVP_SYS_ITEM_RESET]);
+
+    zvp_ui_v2_make_row(
+        s_sys.list,
+        ZVP_TR("SD 卡门禁与开源信息", "SD Gate & About", "Thẻ SD & Thông tin", "SDゲート / OSS情報", "SD Gate & ข้อมูล", "SD Gate & Info", "SD 卡門禁與開源資訊"),
+        ZVP_TR("SD Gate: 已激活 (B:/ZVP_OFF) · 免费开源禁止倒卖",
+               "SD Gate: Active (B:/ZVP_OFF) · Free OSS",
+               "SD Gate: Bật (B:/ZVP_OFF) · Mã nguồn mở",
+               "SDゲート: 有効 (B:/ZVP_OFF) · 無料OSS",
+               "SD Gate: ทำงาน (B:/ZVP_OFF) · โอเพนซอร์สฟรี", "SD Gate: Aktif (B:/ZVP_OFF) · Sumber Terbuka", "SD Gate: 已啟用 (B:/ZVP_OFF) · 免費開源禁止倒賣"),
+        false, true, false, has_scroll,
+        on_sys_row_press, NULL, (void *)(uintptr_t)ZVP_SYS_ITEM_INFO,
+        &s_sys.rows[ZVP_SYS_ITEM_INFO]);
 
 #if ZVP_FEAT_WIFI_SHELL
-    /* 2.8 Wi-Fi Debug Shell 开关（紧凑通栏，不遮挡安全复位与底栏） */
-    const int32_t ws_y = temp_y + temp_h + 8;
-    const int32_t ws_h = ZVP_FEAT_WIFI5G ? 46 : 56;
-    s_sys.card_wshell = lv_button_create(root);
-    lv_obj_set_pos(s_sys.card_wshell, 16, ws_y);
-    lv_obj_set_size(s_sys.card_wshell, 608, ws_h);
-    zvp_ui_style_m1_card(s_sys.card_wshell, false);
-    lv_obj_add_event_cb(s_sys.card_wshell, on_wshell_clicked, LV_EVENT_CLICKED, NULL);
-
-    s_sys.lbl_wshell_desc = zvp_ui_make_label(s_sys.card_wshell, "", &zvp_font_zh18, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(s_sys.lbl_wshell_desc, 16, (ws_h - 22) / 2);
-    lv_obj_set_width(s_sys.lbl_wshell_desc, 490);
-    lv_label_set_long_mode(s_sys.lbl_wshell_desc, LV_LABEL_LONG_CLIP);
-    s_sys.badge_wshell = zvp_ui_make_m1_badge(s_sys.card_wshell, &s_sys.lbl_wshell_badge);
-    lv_obj_set_pos(s_sys.badge_wshell, 520, (ws_h - 22) / 2);
-    const int32_t rec_y = ws_y + ws_h + 8;
-#else
-    const int32_t rec_y = temp_y + temp_h + 10;
+    zvp_ui_v2_make_row(
+        s_sys.list,
+        "Wi-Fi Debug Shell",
+        "TCP 9023 debug service",
+        true, false, false, has_scroll,
+        on_sys_row_press, NULL, (void *)(uintptr_t)ZVP_SYS_ITEM_WSHELL,
+        &s_sys.rows[ZVP_SYS_ITEM_WSHELL]);
 #endif
-
-    /* 3. 中排通栏：安全复位（两步确认） */
-    const int32_t rec_h = ZVP_FEAT_WIFI5G ? 76 : 96;
-    s_sys.btn_recovery = lv_button_create(root);
-    lv_obj_set_pos(s_sys.btn_recovery, 16, rec_y);
-    lv_obj_set_size(s_sys.btn_recovery, 608, rec_h);
-    zvp_ui_style_m1_card(s_sys.btn_recovery, false);
-    lv_obj_add_event_cb(s_sys.btn_recovery, on_recovery_clicked, LV_EVENT_CLICKED, NULL);
-
-    s_sys.lbl_rec_title = zvp_ui_make_label(s_sys.btn_recovery,
-                                            ZVP_TR("安全复位 (恢复全部默认设置)", "Safe Reset (Restore All Defaults)", "Đặt lại mặc định", "安全リセット (全設定を初期化)", "รีเซ็ตปลอดภัย (คืนค่าเดิมทั้งหมด)", "Reset Aman (Pulihkan Bawaan)", "安全復位 (恢復全部預設設定)"),
-                                            &zvp_font_zh24, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(s_sys.lbl_rec_title, 18, 14);
-
-    s_sys.lbl_rec_status = zvp_ui_make_label(s_sys.btn_recovery,
-                                             ZVP_TR("待命 (需连续确认两次以防误触)", "Ready (Tap twice to confirm)", "Chờ (Chạm 2 lần)", "待機中 (誤操作防止のため2回タップ)", "พร้อม (แตะ 2 ครั้งเพื่อยืนยัน)", "Siap (Ketuk 2x untuk konfirmasi)", "待命 (需連續確認兩次以防誤觸)"),
-                                             &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sys.lbl_rec_status, 18, 50);
-    lv_obj_set_width(s_sys.lbl_rec_status, 572);
-    lv_label_set_long_mode(s_sys.lbl_rec_status, LV_LABEL_LONG_CLIP);
-
-    /* 4. 底部不可聚焦卡控与开源门禁信息卡 */
-    const int32_t info_y = rec_y + rec_h + 8;
-    const int32_t info_h = ZVP_FEAT_WIFI5G ? 66 : 88;
-    lv_obj_t *info_card = zvp_ui_make_panel(root, 16, info_y, 608, info_h, LV_OPA_COVER);
-    lv_obj_set_style_bg_color(info_card, ZVP_COLOR_M1_CARD, 0);
-    lv_obj_clear_flag(info_card, LV_OBJ_FLAG_CLICKABLE);
-
-    s_sys.lbl_gate = zvp_ui_make_label(info_card,
-                                       ZVP_TR("卡控门禁: 已插卡激活 · 放置 B:/ZVP_OFF 可临时禁用插件",
-                                              "SD Gate: Active · Place B:/ZVP_OFF to disable plugin",
-                                              "Thẻ đang bật · Tạo B:/ZVP_OFF để tắt plugin",
-                                              "SDゲート: 有効 · B:/ZVP_OFF 配置で一時無効化",
-                                              "SD Gate: ทำงาน · วาง B:/ZVP_OFF เพื่อปิดชั่วคราว", "SD Gate: Aktif · Taruh B:/ZVP_OFF untuk matikan plugin", "卡控門禁: 已插卡啟用 · 放置 B:/ZVP_OFF 可臨時禁用外掛"),
-                                       &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_sys.lbl_gate, 16, ZVP_FEAT_WIFI5G ? 10 : 16);
-
-    lv_obj_t *lbl_oss = zvp_ui_make_label(info_card,
-                                          ZVP_TR("ZVE10-Plugin · 免费开源软件 · 严禁商业倒卖",
-                                                 "ZVE10-Plugin · Free & Open Source · Not for Resale",
-                                                 "ZVE10-Plugin · Mã nguồn mở miễn phí · Cấm bán lại",
-                                                 "ZVE10-Plugin · 無料OSS · 商用転売禁止",
-                                                 "ZVE10-Plugin · โอเพนซอร์สฟรี · ห้ามจำหน่ายต่อ", "ZVE10-Plugin · Sumber Terbuka Gratis · Dilarang Dijual", "ZVE10-Plugin · 免費開源軟體 · 嚴禁商業倒賣"),
-                                          &zvp_font_zh18, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lbl_oss, 16, ZVP_FEAT_WIFI5G ? 38 : 48);
 }
 
 static void system_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
 {
     (void)ui;
-    if (!rt || !s_sys.card_temp) return;
+    if (!rt || !s_sys.list) return;
 
-    zvp_ui_set_m1_card_active(s_sys.card_temp, rt->temp_display_enabled);
-    zvp_ui_set_m1_badge(s_sys.badge_temp, s_sys.lbl_temp_badge,
-                        rt->temp_display_enabled ? ZVP_TR("已开启", "ON", "Bật", "有効", "เปิด", "ON", "已開啟")
-                                                 : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"),
-                        rt->temp_display_enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
+    const char *flip_sub = rt->input.auto_flip
+        ? (rt->input.hw_flipped
+               ? ZVP_TR("自动跟随 · 当前 180°", "Auto-follow LCD hinge · Now 180°", "Tự động · 180°", "自動追従 · 現在 180°", "อัตโนมัติ · ตอนนี้ 180°", "Otomatis · Kini 180°", "自動跟隨 · 當前 180°")
+               : ZVP_TR("自动跟随 · 当前正向", "Auto-follow LCD hinge · Now Normal", "Tự động · Thường", "自動追従 · 現在 正立", "อัตโนมัติ · ตอนนี้ปกติ", "Otomatis · Kini Normal", "自動跟隨 · 當前正向"))
+        : ZVP_TR("锁定正向不翻转", "Keep Normal", "Giữ nguyên", "正立固定 (反転なし)", "ล็อกแนวปกติ", "Tetap Normal", "鎖定正向不翻轉");
+    zvp_ui_v2_row_set(&s_sys.rows[ZVP_SYS_ITEM_FLIP], rt->input.auto_flip, false,
+                      NULL, ZVP_UI_TONE_NEUTRAL, flip_sub);
 
 #if ZVP_FEAT_WIFI5G
     bool wifi_on = rt->wifi.enabled;
     bool wifi_active = wifi_on && (rt->wifi.state == ZVP_PATCH_ACTIVE);
     bool wifi_ready = wifi_on && rt->wifi.armed_only;
-    zvp_ui_set_m1_card_active(s_sys.card_wifi, wifi_on);
-    zvp_ui_set_m1_badge(s_sys.badge_wifi, s_sys.lbl_wifi_badge,
-                        wifi_active ? ZVP_TR("已激活", "Active", "Đã kích", "有効", "ทำงาน", "Aktif", "已啟用")
-                                    : (wifi_ready ? ZVP_TR("已就绪", "Ready", "Sẵn sàng", "待機", "พร้อม", "Siap", "已就緒")
-                                                  : (wifi_on ? ZVP_TR("等待中", "Wait", "Đang chờ", "待機中", "รอ", "Tunggu", "等待中")
-                                                             : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"))),
-                        wifi_active ? ZVP_UI_TONE_GREEN
-                                    : (wifi_on ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_NEUTRAL));
-    zvp_ui_set_label_if_changed(s_sys.lbl_wifi_desc,
-                                wifi_active
-                                    ? ZVP_TR("中国区 5GHz (XR76/143) 已激活", "CN 5GHz Active", "Đã bật 5GHz", "中国 5GHz (XR76/143) 有効", "เปิด 5GHz จีนแล้ว", "CN 5GHz Aktif", "中國區 5GHz (XR76/143) 已啟用")
-                                    : (wifi_ready
-                                           ? ZVP_TR("按需激活 · 启用 Wi-Fi 时生效", "Starts when Wi-Fi is used", "Bật khi dùng Wi-Fi", "Wi-Fi 起動時に自動有効化", "เปิดอัตโนมัติเมื่อใช้ Wi-Fi", "Aktif saat Wi-Fi dipakai", "按需啟用 · 啟用 Wi-Fi 時生效")
-                                           : (wifi_on
-                                                  ? ZVP_TR("等待网络服务加载后激活", "Waiting for NetService", "Đang chờ NetService", "NetService 読込待機中", "รอโหลด NetService", "Menunggu NetService", "等待網路服務載入後啟用")
-                                                  : ZVP_TR("待机 (使用原厂 2.4GHz)", "Standby (Stock 2.4G)", "Chờ (2.4G gốc)", "待機 (純正 2.4GHz)", "รอใช้งาน (2.4G เดิม)", "Siaga (2.4G Bawaan)", "待機 (使用原廠 2.4GHz)"))));
+    const char *wf_pill = wifi_active ? ZVP_TR("已激活", "Active", "Đã kích", "有効", "ทำงาน", "Aktif", "已啟用")
+                        : (wifi_ready ? ZVP_TR("已就绪", "Ready", "Sẵn sàng", "待機", "พร้อม", "Siap", "已就緒")
+                        : (wifi_on    ? ZVP_TR("等待中", "Wait", "Đang chờ", "待機中", "รอ", "Tunggu", "等待中")
+                                      : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉")));
+    zvp_ui_tone_t wf_tone = wifi_active ? ZVP_UI_TONE_GREEN
+                          : (wifi_on ? ZVP_UI_TONE_AMBER : ZVP_UI_TONE_NEUTRAL);
+    const char *wf_sub = wifi_active ? ZVP_TR("中国区 5GHz (XR76/143) 已激活", "CN 5GHz Active", "Đã bật 5GHz", "中国 5GHz 有効", "เปิด 5GHz จีนแล้ว", "CN 5GHz Aktif", "中國區 5GHz 已啟用")
+                       : (wifi_ready ? ZVP_TR("按需激活 · 启用 Wi-Fi 时生效", "Starts when Wi-Fi is used", "Bật khi dùng Wi-Fi", "Wi-Fi 起動時に自動有効化", "เปิดอัตโนมัติเมื่อใช้ Wi-Fi", "Aktif saat Wi-Fi dipakai", "按需啟用 · 啟用 Wi-Fi 時生效")
+                       : (wifi_on    ? ZVP_TR("等待 NetService 加载", "Waiting for NetService", "Đang chờ NetService", "NetService 待機中", "รอโหลด NetService", "Menunggu NetService", "等待 NetService 載入")
+                                     : ZVP_TR("待机 (使用原厂 2.4GHz)", "Standby (Stock 2.4G)", "Chờ (2.4G gốc)", "待機 (純正 2.4GHz)", "รอใช้งาน (2.4G เดิม)", "Siaga (2.4G Bawaan)", "待機 (使用原廠 2.4GHz)")));
+    zvp_ui_v2_row_set(&s_sys.rows[ZVP_SYS_ITEM_WIFI], wifi_on, false,
+                      wf_pill, wf_tone, wf_sub);
 #endif
 
-#if ZVP_FEAT_WIFI_SHELL
-    if (s_sys.card_wshell) {
-        char ws_buf[96];
-        zvp_wifi_shell_format_status(&rt->wifi_shell, ws_buf, sizeof(ws_buf));
-        zvp_ui_tone_t ws_tone = ZVP_UI_TONE_NEUTRAL;
-        if (rt->wifi_shell.enabled) {
-            ws_tone = (rt->wifi_shell.state == ZVP_WS_STATE_LISTENING)
-                          ? ZVP_UI_TONE_GREEN
-                          : ((rt->wifi_shell.state == ZVP_WS_STATE_ERROR) ? ZVP_UI_TONE_RED : ZVP_UI_TONE_AMBER);
-        }
-        zvp_ui_set_m1_card_active(s_sys.card_wshell, rt->wifi_shell.enabled);
-        zvp_ui_set_m1_badge(s_sys.badge_wshell, s_sys.lbl_wshell_badge,
-                            rt->wifi_shell.enabled ? ZVP_TR("已开启", "ON", "Bật", "有効", "เปิด", "ON", "已開啟")
-                                                   : ZVP_TR("已关闭", "OFF", "Tắt", "無効", "ปิด", "OFF", "已關閉"),
-                            ws_tone);
-        zvp_ui_set_label_if_changed(s_sys.lbl_wshell_desc, ws_buf);
-    }
-#endif
+    zvp_ui_v2_row_set(&s_sys.rows[ZVP_SYS_ITEM_TEMP], rt->temp_display_enabled, false,
+                      NULL, ZVP_UI_TONE_NEUTRAL, NULL);
 
     if (rt->rec.phase == ZVP_REC_ARMED) {
-        lv_obj_set_style_bg_color(s_sys.btn_recovery, ZVP_COLOR_TONE_RED_BG, 0);
-        lv_obj_set_style_border_color(s_sys.btn_recovery, ZVP_COLOR_DANGER_RED, 0);
-        lv_obj_set_style_text_color(s_sys.lbl_rec_title, ZVP_COLOR_DANGER_RED, 0);
-        lv_obj_set_style_text_color(s_sys.lbl_rec_status, ZVP_COLOR_WHITE, 0);
-        zvp_ui_set_label_if_changed(s_sys.lbl_rec_status,
-                                    ZVP_TR("再次点击 / 按 OK 立即重置全部插件设置！",
-                                           "Tap / Press OK again to RESET all settings!",
-                                           "Nhấn OK lần nữa để ĐẶT LẠI!",
-                                           "再度タップ / OK で全設定を初期化！",
-                                           "แตะหรือกด OK อีกครั้งเพื่อรีเซ็ตทั้งหมด!", "Ketuk / Tekan OK lagi untuk RESET semua!", "再次點選 / 按 OK 立即重置全部外掛設定！"));
+        zvp_ui_v2_row_set(&s_sys.rows[ZVP_SYS_ITEM_RESET], true, false,
+                          ZVP_TR("确认!", "ARMED!", "XÁC NHẬN", "確認!", "ยืนยัน!", "KONFIRM", "確認!"),
+                          ZVP_UI_TONE_RED,
+                          ZVP_TR("再次按 OK 立即重置全部插件设置！", "Press OK again to RESET all settings!", "Nhấn OK lần nữa để ĐẶT LẠI!", "再度 OK で全設定を初期化！", "กด OK อีกครั้งเพื่อรีเซ็ตทั้งหมด!", "Tekan OK lagi untuk RESET semua!", "再次按 OK 立即重置全部外掛設定！"));
     } else if (rt->rec.phase == ZVP_REC_DONE) {
-        lv_obj_set_style_bg_color(s_sys.btn_recovery, ZVP_COLOR_TONE_GREEN_BG, 0);
-        lv_obj_set_style_border_color(s_sys.btn_recovery, ZVP_COLOR_EDIT_GREEN, 0);
-        lv_obj_set_style_text_color(s_sys.lbl_rec_title, ZVP_COLOR_EDIT_GREEN, 0);
-        lv_obj_set_style_text_color(s_sys.lbl_rec_status, ZVP_COLOR_WHITE, 0);
-        zvp_ui_set_label_if_changed(s_sys.lbl_rec_status,
-                                    ZVP_TR("已复位至出厂默认，建议重启相机生效",
-                                           "Reset complete. Reboot camera to apply.",
-                                           "Đã đặt lại. Hãy khởi động lại.",
-                                           "初期化完了。再起動して反映してください",
-                                           "รีเซ็ตเสร็จสิ้น กรุณารีสตาร์ทกล้อง", "Reset selesai. Reboot kamera untuk menerapkan.", "已復位至出廠預設，建議重啟相機生效"));
+        zvp_ui_v2_row_set(&s_sys.rows[ZVP_SYS_ITEM_RESET], true, false,
+                          ZVP_TR("完成", "Done", "Xong", "完了", "เสร็จ", "Selesai", "完成"),
+                          ZVP_UI_TONE_GREEN,
+                          ZVP_TR("已复位至出厂默认，建议重启相机生效", "Reset complete. Reboot camera to apply.", "Đã đặt lại. Hãy khởi động lại.", "初期化完了。再起動して反映", "รีเซ็ตเสร็จสิ้น กรุณารีสตาร์ทกล้อง", "Reset selesai. Reboot kamera.", "已復位至出廠預設，建議重啟相機生效"));
     } else {
-        lv_obj_set_style_bg_color(s_sys.btn_recovery, ZVP_COLOR_M1_CARD, 0);
-        lv_obj_set_style_border_color(s_sys.btn_recovery, ZVP_COLOR_M1_BORDER, 0);
-        lv_obj_set_style_text_color(s_sys.lbl_rec_title, ZVP_COLOR_WHITE, 0);
-        lv_obj_set_style_text_color(s_sys.lbl_rec_status, ZVP_COLOR_TEXT_SUB, 0);
-        zvp_ui_set_label_if_changed(s_sys.lbl_rec_status,
-                                    ZVP_TR("待命 (清除 prefs / Wi-Fi 5G / 拨杆映射，保留 SD 卡滤镜包)",
-                                           "Ready (Clears prefs, Wi-Fi & keys; keeps SD LUTs)",
-                                           "Chờ (Xóa cấu hình, giữ LUT trên thẻ)",
-                                           "待機 (設定・Wi-Fi・キーを初期化、SD LUTは保持)",
-                                           "พร้อม (ล้างตั้งค่า/Wi-Fi/ปุ่ม คง LUT บน SD)", "Siap (Hapus prefs, Wi-Fi & tombol; LUT SD aman)", "待命 (清除 prefs / Wi-Fi 5G / 撥杆對映，保留 SD 卡濾鏡包)"));
+        zvp_ui_v2_row_set(&s_sys.rows[ZVP_SYS_ITEM_RESET], false, false,
+                          ZVP_TR("复位", "Reset", "Đặt lại", "初期化", "รีเซ็ต", "Reset", "復位"),
+                          ZVP_UI_TONE_AMBER,
+                          ZVP_TR("恢复全部默认设置 (保留 SD 卡滤镜)", "Restore all plugin defaults (keeps SD LUTs)", "Xóa cấu hình, giữ LUT SD", "設定初期化 (SD LUT保持)", "คืนค่าเดิม (คง LUT บน SD)", "Pulihkan bawaan (LUT aman)", "恢復全部預設設定 (保留 SD 卡濾鏡)"));
     }
+
+    zvp_ui_v2_row_set(&s_sys.rows[ZVP_SYS_ITEM_INFO], false, false,
+                      ZVP_TR("已激活", "Active", "Bật", "有効", "ทำงาน", "Aktif", "已啟用"),
+                      ZVP_UI_TONE_GREEN, NULL);
+
+#if ZVP_FEAT_WIFI_SHELL
+    {
+        char ws_buf[96];
+        zvp_wifi_shell_format_status(&rt->wifi_shell, ws_buf, sizeof(ws_buf));
+        zvp_ui_v2_row_set(&s_sys.rows[ZVP_SYS_ITEM_WSHELL], rt->wifi_shell.enabled, false,
+                          NULL, ZVP_UI_TONE_NEUTRAL, ws_buf);
+    }
+#endif
 }
 
 static lv_obj_t *system_initial_focus(void)
 {
-#if ZVP_FEAT_WIFI5G
-    return s_sys.card_wifi;
-#else
-    return s_sys.card_temp;
-#endif
+    return s_sys.rows[0].row;
 }
 
 static bool system_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
 {
-    lv_obj_t *cur = ui->focused_obj;
-
-#if ZVP_FEAT_WIFI5G
-    if (cur == s_sys.card_wifi) {
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_shell_focus_active_tab(ui);
-        else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sys.card_temp);
-        else if (act_mask & ZVP_ACT_NAV_ENTER) trigger_wifi5g_toggle(rt, "key");
-        return true;
-    }
-#endif
-    if (cur == s_sys.card_temp) {
-#if ZVP_FEAT_WIFI5G
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sys.card_wifi);
-#else
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_shell_focus_active_tab(ui);
-#endif
-#if ZVP_FEAT_WIFI_SHELL
-        else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sys.card_wshell);
-#else
-        else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sys.btn_recovery);
-#endif
-        else if (act_mask & ZVP_ACT_NAV_ENTER) trigger_temp_toggle(rt, "key");
-        return true;
-    }
-#if ZVP_FEAT_WIFI_SHELL
-    if (cur == s_sys.card_wshell) {
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sys.card_temp);
-        else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) zvp_ui_set_focus_obj(ui, s_sys.btn_recovery);
-        else if (act_mask & ZVP_ACT_NAV_ENTER) trigger_wshell_toggle(rt, "key");
-        return true;
-    }
-#endif
-    if (cur == s_sys.btn_recovery) {
-#if ZVP_FEAT_WIFI_SHELL
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sys.card_wshell);
-#else
-        if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) zvp_ui_set_focus_obj(ui, s_sys.card_temp);
-#endif
-        else if (act_mask & ZVP_ACT_NAV_ENTER) trigger_recovery(rt, "key");
-        return true;
-    }
-    return false;
+    (void)rt;
+    return zvp_ui_v2_list_on_key(ui, s_sys.rows, (int)ZVP_SYS_ITEM_COUNT, act_mask);
 }
 
 const zvp_ui_page_ops_t g_zvp_ui_page_system = {

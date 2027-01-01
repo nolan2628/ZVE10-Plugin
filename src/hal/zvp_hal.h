@@ -91,19 +91,30 @@ int      zvp_hal_write_motion_photo_sd(const char *parent_dir, const char *dir,
 #define ZVP_SONY_INFO_FOCUS_MODE      14
 #define ZVP_SONY_INFO_FOCAL_REC       0x53
 #define ZVP_SONY_INFO_BARZOOM_C_REC   0x8F
+#define ZVP_SONY_INFO_ZOOM_STATE      7
+#define ZVP_SONY_INFO_ZOOM_RANGE      0x71
 #define ZVP_SONY_INFO_MF_BAR          172
 #define ZVP_SONY_INFO_FOCAL_PB        0xD0A
 
 #define ZVP_SONY_EXEC_MANUAL_BRIGHT   17u
 #define ZVP_SONY_EXEC_AUTO_BRIGHT     18u
 #define ZVP_SONY_EXEC_OUTDOOR_BRIGHT  44u
+#define ZVP_SONY_EXEC_ZOOM_TRIGGER    7u
 #define ZVP_SONY_EXEC_REMOTE_CAP      7u
 #define ZVP_SONY_EXEC_REMOTE_REL      8u
 #define ZVP_SONY_EXEC_FOCUS_MODE      14u
 #define ZVP_SONY_EXEC_WPH_FOCUS_DRV   25u
+#define ZVP_SONY_EXEC_ZOOM_RANGE      0x60u
 
 #define ZVP_SONY_PKEY_MANUAL_LEVEL    0x12006011u
 #define ZVP_SONY_PKEY_OUTDOOR_AUTO    0x12006010u
+#define ZVP_SONY_PKEY_ZOOM_DIR        0x111u
+#define ZVP_SONY_PKEY_ZOOM_MAG        0x112u
+#define ZVP_SONY_PKEY_ZOOM_AREA       0x113u
+#define ZVP_SONY_PKEY_ZOOM_SPD        0x115u
+#define ZVP_SONY_PKEY_ZOOM_RANGE      0x2BFu
+#define ZVP_SONY_PKEY_ZOOM_FIXED      0x403u
+#define ZVP_SONY_PKEY_ZOOM_SPD2       0xA24u
 #define ZVP_SONY_PKEY_FOCUS_DIST      0x10Au
 #define ZVP_SONY_PKEY_FOCUS_MODE_SET  0x124u
 #define ZVP_SONY_PKEY_FOCUS_MODE_CUR  0x126u
@@ -152,7 +163,9 @@ int   zvp_hal_model_exec_ints(bool use_view_mgr,
                               int *out_native_rc);
 
 int   zvp_hal_still_rec_model_id(void);
+int   zvp_hal_movie_model_id(void);
 bool  zvp_hal_is_playback_open(void);
+bool  zvp_hal_is_movie_mode(bool *out_known);
 bool  zvp_hal_is_movie_recording(void);
 bool  zvp_hal_is_mr_mode(void);
 int   zvp_hal_mwrap_bk_read(int bkid, void *buf);

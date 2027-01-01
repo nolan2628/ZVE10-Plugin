@@ -354,13 +354,14 @@ static lv_obj_t *make_b1_dock_btn(lv_obj_t *parent, int32_t x, int32_t y,
     lv_obj_t *btn = lv_button_create(parent);
     lv_obj_set_pos(btn, x, y);
     lv_obj_set_size(btn, w, h);
-    zvp_ui_style_frameless_item(btn);
-    lv_obj_set_style_bg_color(btn, ZVP_COLOR_WHITE, 0);
-    lv_obj_set_style_bg_opa(btn, ZVP_UI_OPA_B1_ACT_TINT, 0);
+    zvp_ui_style_m1_mini_btn(btn, ZVP_UI_TONE_NEUTRAL);
+    lv_obj_set_style_bg_color(btn, ZVP_COLOR_M1_CARD, 0);
+    lv_obj_set_style_border_color(btn, ZVP_COLOR_M1_BORDER, 0);
+    lv_obj_set_style_radius(btn, 6, 0);
     lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, ud);
 
     lv_obj_t *lbl = zvp_ui_make_label(btn, txt, &zvp_font_zh18, ZVP_COLOR_WHITE);
-    lv_obj_set_width(lbl, w - 6);
+    lv_obj_set_width(lbl, w - 8);
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(lbl);
@@ -377,78 +378,82 @@ void zvp_ui_aspect_workbench_build(zvp_ui_t *ui, lv_obj_t *scr,
 
     aspect_overlay_build_internal(scr);
 
-    /* 左上极轻 B1 返回键 (0, 0, 188x56, opa=68) */
+    /* V2 悬浮返回胶囊 (避让 y=0..36 原厂状态栏) */
     s_asp.back_win = lv_obj_create(scr);
-    lv_obj_set_pos(s_asp.back_win, 0, 0);
-    lv_obj_set_size(s_asp.back_win, 188, 56);
-    lv_obj_set_style_bg_color(s_asp.back_win, ZVP_COLOR_BG_BLACK, 0);
-    lv_obj_set_style_bg_opa(s_asp.back_win, ZVP_UI_OPA_B1_LIGHT, 0);
-    lv_obj_set_style_border_width(s_asp.back_win, 0, 0);
-    lv_obj_set_style_radius(s_asp.back_win, 0, 0);
+    lv_obj_set_pos(s_asp.back_win, 16, 40);
+    lv_obj_set_size(s_asp.back_win, 136, 38);
+    lv_obj_set_style_bg_color(s_asp.back_win, ZVP_COLOR_M1_CANVAS, 0);
+    lv_obj_set_style_bg_opa(s_asp.back_win, 224, 0);
+    lv_obj_set_style_border_width(s_asp.back_win, 1, 0);
+    lv_obj_set_style_border_color(s_asp.back_win, ZVP_COLOR_M1_BORDER, 0);
+    lv_obj_set_style_radius(s_asp.back_win, 6, 0);
     lv_obj_set_style_pad_all(s_asp.back_win, 0, 0);
     lv_obj_clear_flag(s_asp.back_win, LV_OBJ_FLAG_SCROLLABLE);
 
-    (void)zvp_ui_make_divider(s_asp.back_win, 187, 0, 1, 56, ZVP_UI_OPA_B1_DIVIDER);
-    (void)zvp_ui_make_divider(s_asp.back_win, 0, 55, 188, 1, ZVP_UI_OPA_B1_DIVIDER);
-
     s_asp.btn_back = lv_button_create(s_asp.back_win);
     lv_obj_set_pos(s_asp.btn_back, 0, 0);
-    lv_obj_set_size(s_asp.btn_back, 187, 55);
+    lv_obj_set_size(s_asp.btn_back, 134, 36);
     zvp_ui_style_frameless_item(s_asp.btn_back);
+    lv_obj_set_style_radius(s_asp.btn_back, 5, 0);
     lv_obj_add_event_cb(s_asp.btn_back, on_wb_exit_clicked, LV_EVENT_CLICKED, NULL);
     s_asp.lbl_back = zvp_ui_make_label(s_asp.btn_back, ZVP_TR("< 构图", "< Aspect", "< Khung", "< 構図", "< สัดส่วน", "< Rasio", "< 構圖"),
-                                       &zvp_font_zh20, ZVP_COLOR_WHITE);
+                                       &zvp_font_zh18, ZVP_COLOR_FOCUS_AMBER);
     lv_obj_center(s_asp.lbl_back);
     lv_obj_add_flag(s_asp.back_win, LV_OBJ_FLAG_HIDDEN);
 
-    /* 底部 B1 控制坞 (0, 250, 640x178, opa=119, 避让 y=428 原厂底栏，容纳 3 行×6 比例 + 底部功能行) */
+    /* V2 底部浮动控制坞 (x=16, y=248, 608x172，高于 y=428 原厂底栏且高不透明防背景遮字) */
     s_asp.dock_win = lv_obj_create(scr);
-    lv_obj_set_pos(s_asp.dock_win, 0, 250);
-    lv_obj_set_size(s_asp.dock_win, ZVP_SCREEN_WIDTH, 178);
-    lv_obj_set_style_bg_color(s_asp.dock_win, ZVP_COLOR_BG_BLACK, 0);
-    lv_obj_set_style_bg_opa(s_asp.dock_win, ZVP_UI_OPA_B1_DEEP, 0);
-    lv_obj_set_style_border_width(s_asp.dock_win, 0, 0);
-    lv_obj_set_style_radius(s_asp.dock_win, 0, 0);
+    lv_obj_set_pos(s_asp.dock_win, 16, 248);
+    lv_obj_set_size(s_asp.dock_win, 608, 172);
+    lv_obj_set_style_bg_color(s_asp.dock_win, ZVP_COLOR_M1_CANVAS, 0);
+    lv_obj_set_style_bg_opa(s_asp.dock_win, 224, 0);
+    lv_obj_set_style_border_width(s_asp.dock_win, 1, 0);
+    lv_obj_set_style_border_color(s_asp.dock_win, ZVP_COLOR_M1_BORDER, 0);
+    lv_obj_set_style_radius(s_asp.dock_win, 8, 0);
     lv_obj_set_style_pad_all(s_asp.dock_win, 0, 0);
+    lv_obj_set_style_shadow_width(s_asp.dock_win, 0, 0);
     lv_obj_clear_flag(s_asp.dock_win, LV_OBJ_FLAG_SCROLLABLE);
-
-    (void)zvp_ui_make_divider(s_asp.dock_win, 0, 0, ZVP_SCREEN_WIDTH, 1, ZVP_UI_OPA_B1_DIVIDER);
-    (void)zvp_ui_make_divider(s_asp.dock_win, 0, 127, ZVP_SCREEN_WIDTH, 1, ZVP_UI_OPA_B1_DIVIDER);
 
     size_t pcnt = 0u;
     const zvp_aspect_preset_t *presets = zvp_aspect_get_presets(&pcnt);
     for (size_t i = 0u; i < pcnt && i < ZVP_ASPECT_PRESET_COUNT; ++i) {
         int32_t row = (int32_t)(i / 6u);
         int32_t col = (int32_t)(i % 6u);
-        int32_t bx = 16 + col * 102;
-        int32_t by = 6 + row * 40;
+        int32_t bx = 12 + col * 98;
+        int32_t by = 10 + row * 38;
         lv_obj_t *pb = lv_button_create(s_asp.dock_win);
         lv_obj_set_pos(pb, bx, by);
-        lv_obj_set_size(pb, 98, 36);
-        zvp_ui_style_frameless_item(pb);
+        lv_obj_set_size(pb, 92, 32);
+        zvp_ui_style_m1_mini_btn(pb, ZVP_UI_TONE_NEUTRAL);
+        lv_obj_set_style_bg_color(pb, ZVP_COLOR_M1_CARD, 0);
+        lv_obj_set_style_border_color(pb, ZVP_COLOR_M1_BORDER, 0);
+        lv_obj_set_style_radius(pb, 5, 0);
         lv_obj_add_event_cb(pb, on_wb_preset_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
 
-        lv_obj_t *pl = zvp_ui_make_label(pb, presets[i].label, &zvp_font_zh18, ZVP_COLOR_TEXT_SUB_B1);
+        lv_obj_t *pl = zvp_ui_make_label(pb, presets[i].label, &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
         lv_obj_center(pl);
         s_asp.preset_btns[i] = pb;
         s_asp.preset_lbls[i] = pl;
     }
 
-    s_asp.btn_enable = make_b1_dock_btn(s_asp.dock_win, 16, 131, 106, 42,
+    (void)zvp_ui_make_divider(s_asp.dock_win, 12, 124, 584, 1, LV_OPA_COVER);
+
+    s_asp.btn_enable = make_b1_dock_btn(s_asp.dock_win, 12, 130, 110, 34,
                                         ZVP_TR("遮罩: 关", "Mask: OFF", "Tắt", "マスク: 切", "มาส์ก: ปิด", "Mask: OFF", "遮罩: 關"),
                                         on_wb_enable_clicked, NULL, &s_asp.lbl_enable);
-    s_asp.btn_style  = make_b1_dock_btn(s_asp.dock_win, 127, 131, 124, 42,
+    s_asp.btn_style  = make_b1_dock_btn(s_asp.dock_win, 128, 130, 118, 34,
                                         ZVP_TR("浓度", "Style", "Độ mờ", "透過度", "ความทึบ", "Gaya", "濃度"),
                                         on_wb_style_clicked, NULL, &s_asp.lbl_style);
-    s_asp.btn_guide  = make_b1_dock_btn(s_asp.dock_win, 256, 131, 122, 42,
+    s_asp.btn_guide  = make_b1_dock_btn(s_asp.dock_win, 252, 130, 118, 34,
                                         ZVP_TR("辅助线", "Guide", "Lưới", "ガイド", "เส้นนำ", "Garis", "輔助線"),
                                         on_wb_guide_clicked, NULL, &s_asp.lbl_guide);
-    s_asp.btn_par    = make_b1_dock_btn(s_asp.dock_win, 383, 131, 136, 42,
+    s_asp.btn_par    = make_b1_dock_btn(s_asp.dock_win, 376, 130, 124, 34,
                                         ZVP_TR("基准", "Base", "Cỡ", "基準", "ฐาน", "Dasar", "基準"),
                                         on_wb_par_clicked, NULL, &s_asp.lbl_par);
-    s_asp.btn_done   = make_b1_dock_btn(s_asp.dock_win, 524, 131, 100, 42,
+    s_asp.btn_done   = make_b1_dock_btn(s_asp.dock_win, 506, 130, 90, 34,
                                         ZVP_TR("完成", "Done", "Xong", "完了", "เสร็จ", "Selesai", "完成"),
                                         on_wb_exit_clicked, NULL, NULL);
+    zvp_ui_set_mini_btn_tone(s_asp.btn_done, ZVP_UI_TONE_AMBER);
 
     lv_obj_add_flag(s_asp.dock_win, LV_OBJ_FLAG_HIDDEN);
 }
@@ -488,16 +493,17 @@ void zvp_ui_aspect_workbench_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
         lv_obj_t *pl = s_asp.preset_lbls[i];
         if (!pb || !pl) continue;
         bool act = (rt->aspect.preset_idx == (uint8_t)i);
-        lv_obj_set_style_bg_opa(pb, act ? ZVP_UI_OPA_B1_ACT_TINT : 0, 0);
-        lv_obj_set_style_text_color(pl, act ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_TEXT_SUB_B1, 0);
+        zvp_ui_set_bg_color_if_changed(pb, act ? ZVP_COLOR_TONE_GREEN_BG : ZVP_COLOR_M1_CARD);
+        zvp_ui_set_border_color_if_changed(pb, act ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_M1_BORDER);
+        zvp_ui_set_text_color_if_changed(pl, act ? ZVP_COLOR_EDIT_GREEN : ZVP_COLOR_TEXT_SUB);
     }
 
     if (s_asp.lbl_enable) {
         zvp_ui_set_label_if_changed(s_asp.lbl_enable,
                                     rt->aspect.enabled ? ZVP_TR("遮罩: 开", "Mask: ON", "Bật", "マスク: 入", "มาส์ก: เปิด", "Mask: ON", "遮罩: 開")
                                                        : ZVP_TR("遮罩: 关", "Mask: OFF", "Tắt", "マスク: 切", "มาส์ก: ปิด", "Mask: OFF", "遮罩: 關"));
-        lv_obj_set_style_text_color(s_asp.lbl_enable,
-                                    rt->aspect.enabled ? ZVP_COLOR_FOCUS_AMBER : ZVP_COLOR_WHITE, 0);
+        zvp_ui_set_mini_btn_tone(s_asp.btn_enable,
+                                 rt->aspect.enabled ? ZVP_UI_TONE_GREEN : ZVP_UI_TONE_NEUTRAL);
     }
     zvp_ui_set_label_if_changed(s_asp.lbl_style, zvp_aspect_style_name(rt->aspect.style));
     zvp_ui_set_label_if_changed(s_asp.lbl_guide, zvp_aspect_guide_name(rt->aspect.guide));
@@ -515,6 +521,10 @@ bool zvp_ui_aspect_workbench_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t ac
 {
     if (!s_asp.visible || !ui || !rt) {
         return false;
+    }
+    if (act_mask & ZVP_ACT_CLOSE_MENU) {
+        if (s_asp.on_exit) s_asp.on_exit(ui);
+        return true;
     }
     lv_obj_t *cur = ui->focused_obj;
 
@@ -617,10 +627,44 @@ void zvp_ui_aspect_format_summary(const zvp_runtime_t *rt, char *buf, size_t cap
     if (!rt || !buf || cap == 0u) return;
     if (out_active) *out_active = rt->aspect.enabled;
     const zvp_aspect_preset_t *cur_p = zvp_aspect_get_current_preset(&rt->aspect);
-    snprintf(buf, cap, "%s · %s\n%s",
+    snprintf(buf, cap, "%s · %s · %s",
              cur_p ? cur_p->label : "--",
              zvp_aspect_style_name(rt->aspect.style),
              zvp_aspect_guide_name(rt->aspect.guide));
+}
+
+void zvp_ui_aspect_toggle_enable(zvp_runtime_t *rt, const char *src)
+{
+    trigger_aspect_toggle(rt, src);
+    if (rt) zvp_ui_sync_overlay(&rt->ui);
+}
+
+void zvp_ui_aspect_cycle_preset(zvp_runtime_t *rt, int step, const char *src)
+{
+    if (!rt) return;
+    int idx = (int)rt->aspect.preset_idx + step;
+    while (idx < 0) idx += ZVP_ASPECT_PRESET_COUNT;
+    idx %= ZVP_ASPECT_PRESET_COUNT;
+    trigger_aspect_select_preset(rt, (uint8_t)idx, src);
+    zvp_ui_sync_overlay(&rt->ui);
+}
+
+void zvp_ui_aspect_cycle_style(zvp_runtime_t *rt, int step, const char *src)
+{
+    trigger_aspect_style_cycle(rt, step, src);
+    if (rt) zvp_ui_sync_overlay(&rt->ui);
+}
+
+void zvp_ui_aspect_cycle_guide(zvp_runtime_t *rt, int step, const char *src)
+{
+    trigger_aspect_guide_cycle(rt, step, src);
+    if (rt) zvp_ui_sync_overlay(&rt->ui);
+}
+
+void zvp_ui_aspect_cycle_par(zvp_runtime_t *rt, int step, const char *src)
+{
+    trigger_aspect_par_cycle(rt, step, src);
+    if (rt) zvp_ui_sync_overlay(&rt->ui);
 }
 
 void zvp_ui_aspect_workbench_reset_state(void)

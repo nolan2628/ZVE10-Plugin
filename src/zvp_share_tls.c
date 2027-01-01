@@ -16,6 +16,10 @@
  * 快传都照常工作，只是没有 HTTPS —— 相机不会因为这个特性失联。
  */
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "zvp_share_tls.h"
 #include "zvp_runtime.h"
 

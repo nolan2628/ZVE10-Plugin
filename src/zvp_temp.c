@@ -8,6 +8,10 @@
  * 不归还的话每轮泄漏 2 条 64 字节消息，UIPC vpool（256 KiB 共享池）约十几分钟耗尽，
  * 随后 osal_valloc_msg_wait(wait=1) 永久阻塞，录制等依赖 UIPC 的相机线程一起卡死。
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <dlfcn.h>
 #include <pthread.h>
 #include <string.h>

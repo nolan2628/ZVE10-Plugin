@@ -162,10 +162,12 @@ def test_builtin_zplook_assets_valid() -> None:
         assert e[:32].split(b"\x00", 1)[0].decode("utf-8").startswith("fuji-")
         assert struct.unpack_from("<I", e, 2600)[0] == (zlib.crc32(e[:2600]) & 0xFFFFFFFF)
 
-    # 内置头文件只包含 V3(default) 与 V1Fuji(legacy_v1 槽位)，不再包含 V2 / SLog3 独立 blob
+    # 内置头文件包含 V3(default)、V1Fuji(legacy_v1) 与 ARRI LogC(arri_logc)，不再包含 V2 / SLog3 独立 blob
     h_text = (ROOT_DIR / "include/zvp_zplook_builtins.h").read_text(encoding="utf-8")
+    al_blob = (ROOT_DIR / "assets/lut/zvp_arri_logc.zplook").read_bytes()
     assert f"#define G_ZVP_ZPLOOK_DEFAULT_BLOB_SIZE {len(blob)}u" in h_text
     assert f"#define G_ZVP_ZPLOOK_LEGACY_V1_BLOB_SIZE {len(v1_blob)}u" in h_text
+    assert f"#define G_ZVP_ZPLOOK_ARRI_LOGC_BLOB_SIZE {len(al_blob)}u" in h_text
     assert "g_zvp_zplook_legacy_v2_blob" not in h_text
     assert "g_zvp_zplook_fuji_slog3_blob" not in h_text
 

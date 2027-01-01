@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <dlfcn.h>
 #include <string.h>
 #include <errno.h>
 #include "zvp_module.h"
@@ -190,6 +194,11 @@ static int mod_hires_reset_factory(zvp_runtime_t *rt)
 {
     int rc = zvp_hires_shutdown(&rt->hires);
     zvp_hires_uninstall_writer_hook(&rt->hires);
+    rt->hires_photo_suspended = false;
+    rt->hires_suspended_mode = ZVP_HIRES_MODE_OFF;
+    rt->og_suspended_mode = ZVP_OPENGATE_MODE_OFF;
+    rt->hires_movie_ready_since_ms = 0u;
+    rt->hires_photo_seen_streak = 0u;
     return rc;
 }
 
@@ -197,6 +206,11 @@ static void mod_hires_shutdown(zvp_runtime_t *rt)
 {
     (void)zvp_hires_shutdown(&rt->hires);
     zvp_hires_uninstall_writer_hook(&rt->hires);
+    rt->hires_photo_suspended = false;
+    rt->hires_suspended_mode = ZVP_HIRES_MODE_OFF;
+    rt->og_suspended_mode = ZVP_OPENGATE_MODE_OFF;
+    rt->hires_movie_ready_since_ms = 0u;
+    rt->hires_photo_seen_streak = 0u;
 }
 
 static bool mod_hires_tick(zvp_runtime_t *rt, uint64_t now_ms,
@@ -212,7 +226,9 @@ static bool mod_hires_tick(zvp_runtime_t *rt, uint64_t now_ms,
     }
     bool active = (rt->hires.mode != ZVP_HIRES_MODE_OFF) ||
                   (rt->opengate.mode != ZVP_OPENGATE_MODE_OFF);
-    if (!active) {
+    if (!active && !rt->hires_photo_suspended) {
+        rt->hires_photo_seen_streak = 0u;
+        rt->hires_movie_ready_since_ms = 0u;
         return false;
     }
     static uint64_t s_last_guard_ms = 0u;
@@ -221,6 +237,109 @@ static bool mod_hires_tick(zvp_runtime_t *rt, uint64_t now_ms,
         return false;
     }
     s_last_guard_ms = now_ms;
+
+    bool mv_known = false;
+    bool in_photo = zvp_bridge_is_photo_or_non_movie(&mv_known);
+
+    if (active && zvp_hires_is_photo_sensitive((uint8_t)rt->hires.mode,
+                                               (uint8_t)rt->opengate.mode)) {
+        if (mv_known && in_photo) {
+            if (rt->hires_photo_seen_streak < 255u) {
+                rt->hires_photo_seen_streak++;
+            }
+            if (rt->hires_photo_seen_streak < 2u) {
+                return false;
+            }
+            zvp_hires_mode_t prev_hr = rt->hires.mode;
+            zvp_opengate_mode_t prev_og = rt->opengate.mode;
+            int orc = zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
+            int hrc = zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+            (void)zvp_bridge_restore_movie_rec_snapshot();
+            rt->hires_photo_suspended = true;
+            rt->hires_suspended_mode = prev_hr;
+            rt->og_suspended_mode = prev_og;
+            rt->hires_movie_ready_since_ms = 0u;
+            rt->hires_photo_seen_streak = 0u;
+            if (rt->hires.hd60_rate == 0u && rt->hires.hd120_rate == 0u) {
+                rt->hires_trial_armed = false;
+                rt->hires_trial_armed_ms = 0u;
+            }
+            zvp_runtime_save_prefs();
+            zvp_logf("[hires] still/photo mode -> hardware suspended (hr_rc=%d og_rc=%d saved hires=%u og=%u)",
+                     hrc, orc, (unsigned)prev_hr, (unsigned)prev_og);
+            if (out_need_ui_refresh) *out_need_ui_refresh = true;
+            if (out_need_overlay_sync) *out_need_overlay_sync = true;
+            return false;
+        }
+        rt->hires_photo_seen_streak = 0u;
+    }
+
+    if (rt->hires_photo_suspended) {
+        if (!mv_known || in_photo || zvp_hal_is_playback_open() || zvp_hal_is_movie_recording()) {
+            rt->hires_movie_ready_since_ms = 0u;
+            return false;
+        }
+        if (rt->hires_movie_ready_since_ms == 0u || now_ms < rt->hires_movie_ready_since_ms) {
+            rt->hires_movie_ready_since_ms = now_ms;
+            return false;
+        }
+        if ((now_ms - rt->hires_movie_ready_since_ms) < 300u) {
+            return false;
+        }
+        zvp_hires_mode_t want_hr = rt->hires_suspended_mode;
+        zvp_opengate_mode_t want_og = rt->og_suspended_mode;
+        if (want_og != ZVP_OPENGATE_MODE_OFF) {
+            zvp_movie_spec_t want_spec = zvp_hires_required_movie_spec((uint8_t)want_hr,
+                                                                       (uint8_t)want_og);
+            int mrc = zvp_bridge_sync_movie_rec_preset(want_spec);
+            rt->movie_sync_rc = mrc;
+            if (mrc != 0) {
+                rt->hires_photo_suspended = false;
+                rt->hires_suspended_mode = ZVP_HIRES_MODE_OFF;
+                rt->og_suspended_mode = ZVP_OPENGATE_MODE_OFF;
+                rt->hires_movie_ready_since_ms = 0u;
+                zvp_runtime_save_prefs();
+                zvp_logf("[opengate] movie resume skipped: HD sync rc=%d (hires=%u og=%u -> OFF)",
+                         mrc, (unsigned)want_hr, (unsigned)want_og);
+                if (out_need_ui_refresh) *out_need_ui_refresh = true;
+                if (out_need_overlay_sync) *out_need_overlay_sync = true;
+                return false;
+            }
+        } else if (want_hr > ZVP_HIRES_MODE_OFF) {
+            zvp_movie_spec_t want_spec = zvp_hires_required_movie_spec((uint8_t)want_hr,
+                                                                       ZVP_OPENGATE_MODE_OFF);
+            rt->movie_sync_rc = zvp_bridge_sync_movie_rec_preset(want_spec);
+        }
+
+        int hrc = (want_hr > ZVP_HIRES_MODE_OFF) ? zvp_hires_set_mode(&rt->hires, want_hr) : 0;
+        int orc = (hrc == 0 && want_og != ZVP_OPENGATE_MODE_OFF)
+                      ? zvp_opengate_set_mode(&rt->opengate, want_og)
+                      : 0;
+        rt->hires_photo_suspended = false;
+        rt->hires_suspended_mode = ZVP_HIRES_MODE_OFF;
+        rt->og_suspended_mode = ZVP_OPENGATE_MODE_OFF;
+        rt->hires_movie_ready_since_ms = 0u;
+        if (hrc != 0 || orc != 0) {
+            (void)zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
+            (void)zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
+            if (rt->hires.hd60_rate == 0u && rt->hires.hd120_rate == 0u) {
+                rt->hires_trial_armed = false;
+                rt->hires_trial_armed_ms = 0u;
+            }
+            zvp_runtime_save_prefs();
+            zvp_logf("[hires] movie resume failed (hr_rc=%d og_rc=%d) -> OFF", hrc, orc);
+        } else {
+            if (rt->hires.mode != ZVP_HIRES_MODE_OFF ||
+                rt->opengate.mode != ZVP_OPENGATE_MODE_OFF) {
+                zvp_runtime_arm_hires_trial(now_ms);
+            }
+            zvp_logf("[hires] movie mode resumed -> hires=%u og=%u",
+                     (unsigned)rt->hires.mode, (unsigned)rt->opengate.mode);
+        }
+        if (out_need_ui_refresh) *out_need_ui_refresh = true;
+        if (out_need_overlay_sync) *out_need_overlay_sync = true;
+        return false;
+    }
 
     int inc = zvp_bridge_movie_spec_incompatible((uint8_t)rt->hires.mode,
                                                  (uint8_t)rt->opengate.mode);
@@ -232,8 +351,10 @@ static bool mod_hires_tick(zvp_runtime_t *rt, uint64_t now_ms,
     int hrc = zvp_hires_set_mode(&rt->hires, ZVP_HIRES_MODE_OFF);
     int orc = zvp_opengate_set_mode(&rt->opengate, ZVP_OPENGATE_MODE_OFF);
     zvp_bridge_drop_movie_rec_snapshot();
-    rt->hires_trial_armed = false;
-    rt->hires_trial_armed_ms = 0u;
+    if (rt->hires.hd60_rate == 0u && rt->hires.hd120_rate == 0u) {
+        rt->hires_trial_armed = false;
+        rt->hires_trial_armed_ms = 0u;
+    }
     rt->movie_sync_rc = 0;
     zvp_runtime_save_prefs();
     zvp_logf("[opengate] guard off: external movie spec changed (hr_rc=%d og_rc=%d) -> hires=0 og=0",
@@ -243,12 +364,19 @@ static bool mod_hires_tick(zvp_runtime_t *rt, uint64_t now_ms,
     return false;
 }
 
+static void mod_hires_power_quiesce(zvp_runtime_t *rt)
+{
+    (void)rt;
+    zvp_runtime_suspend_hires_on_power();
+}
+
 static const zvp_module_t k_mod_hires = {
-    .name          = "hires",
-    .init          = mod_hires_init,
-    .tick          = mod_hires_tick,
-    .reset_factory = mod_hires_reset_factory,
-    .shutdown      = mod_hires_shutdown,
+    .name             = "hires",
+    .init             = mod_hires_init,
+    .tick             = mod_hires_tick,
+    .on_power_quiesce = mod_hires_power_quiesce,
+    .reset_factory    = mod_hires_reset_factory,
+    .shutdown         = mod_hires_shutdown,
 };
 
 static int mod_opengate_init(zvp_runtime_t *rt, uint32_t c1_code)
@@ -1532,6 +1660,36 @@ static int mod_input_init(zvp_runtime_t *rt, uint32_t c1_code)
     rt->rack_last_drive_ms = 0u;
     rt->rack_last_poll_ms = 0u;
     rt->rack_msg_until_ms = 0u;
+    rt->abz_hud_visible = false;
+    rt->abz_a_valid = false;
+    rt->abz_b_valid = false;
+    rt->abz_a_mag = 100;
+    rt->abz_b_mag = 100;
+    rt->abz_running = false;
+    rt->abz_target = 0u;
+    rt->abz_last_target = 0u;
+    rt->abz_last_dir = 0u;
+    rt->abz_speed = 1u; /* Slower */
+    rt->abz_mode = 1u;  /* Default Clear Image Zoom (works on Prime & Zoom lenses) */
+    rt->abz_state = 0u;
+    rt->abz_err = 0;
+    rt->abz_dir_inverted = false;
+    rt->abz_opp_cnt = 0u;
+    rt->abz_stall_cnt = 0u;
+    rt->abz_steps = 0u;
+    rt->abz_start_mag = 100;
+    rt->abz_last_mag = 100;
+    rt->abz_live_mag = 100;
+    rt->abz_live_mode = 1u;
+    rt->abz_live_mag_valid = false;
+    rt->abz_live_dgtl_area = false;
+    rt->abz_live_mode_valid = false;
+    rt->abz_post_pending = false;
+    rt->abz_start_ms = 0u;
+    rt->abz_last_move_ms = 0u;
+    rt->abz_last_drive_ms = 0u;
+    rt->abz_last_poll_ms = 0u;
+    rt->abz_msg_until_ms = 0u;
 #endif
     return 0;
 }
@@ -1684,6 +1842,180 @@ void zvp_rack_trigger_pull(zvp_runtime_t *rt, uint8_t target)
     zvp_ui_refresh(&rt->ui);
     zvp_ui_sync_overlay(&rt->ui);
 }
+
+static void abz_poll_live(zvp_runtime_t *rt, uint64_t now_ms)
+{
+    if (!rt) return;
+    rt->abz_last_poll_ms = now_ms;
+#if !defined(ZVP_HOST_TEST)
+    (void)zvp_bridge_read_zoom_state(&rt->abz_live_mode_valid, &rt->abz_live_mode,
+                                     &rt->abz_live_mag_valid, &rt->abz_live_mag,
+                                     &rt->abz_live_dgtl_area);
+#endif
+}
+
+static uint8_t abz_hw_dir(const zvp_runtime_t *rt, uint8_t logical_dir)
+{
+    if (logical_dir == 0u) return 0u;
+    if (rt && rt->abz_dir_inverted) {
+        return (logical_dir == 1u) ? 2u : 1u;
+    }
+    return logical_dir;
+}
+
+void zvp_abz_stop(zvp_runtime_t *rt, uint8_t reason_state)
+{
+    if (!rt) return;
+    bool was_running = rt->abz_running;
+    rt->abz_running = false;
+    rt->abz_state = reason_state;
+    rt->abz_stall_cnt = 0u;
+    rt->abz_opp_cnt = 0u;
+#if !defined(ZVP_HOST_TEST)
+    if (was_running || rt->abz_last_dir != 0u) {
+        (void)zvp_bridge_zoom_drive_step(0u, 0, NULL);
+    }
+#else
+    (void)was_running;
+#endif
+    rt->abz_last_dir = 0u;
+    if (reason_state != 0u) {
+        rt->abz_msg_until_ms = zvp_monotonic_ms() + 1800u;
+    }
+    zvp_ui_refresh(&rt->ui);
+    zvp_ui_sync_overlay(&rt->ui);
+}
+
+void zvp_abz_set_point(zvp_runtime_t *rt, bool is_b)
+{
+    if (!rt) return;
+    uint64_t now_ms = zvp_monotonic_ms();
+    if (rt->abz_running) {
+        zvp_abz_stop(rt, 0u);
+    }
+    abz_poll_live(rt, now_ms);
+    if (!rt->abz_live_mag_valid || rt->abz_live_mag < 100) {
+        rt->abz_state = 4u;
+        rt->abz_msg_until_ms = now_ms + 1800u;
+        zvp_ui_refresh(&rt->ui);
+        zvp_ui_sync_overlay(&rt->ui);
+        return;
+    }
+    if (is_b) {
+        rt->abz_b_valid = true;
+        rt->abz_b_mag = rt->abz_live_mag;
+    } else {
+        rt->abz_a_valid = true;
+        rt->abz_a_mag = rt->abz_live_mag;
+    }
+    rt->abz_state = 0u;
+    zvp_logf("[abz] set %s mag=%d", is_b ? "B" : "A", (int)rt->abz_live_mag);
+    zvp_ui_refresh(&rt->ui);
+    zvp_ui_sync_overlay(&rt->ui);
+}
+
+void zvp_abz_cycle_speed(zvp_runtime_t *rt)
+{
+    if (!rt) return;
+    rt->abz_speed = (uint8_t)((zvp_input_clamp_zoom_focus_speed(rt->abz_speed) + 1u) % 5u);
+    zvp_runtime_save_prefs();
+    zvp_ui_refresh(&rt->ui);
+    zvp_ui_sync_overlay(&rt->ui);
+}
+
+void zvp_abz_cycle_mode(zvp_runtime_t *rt)
+{
+    if (!rt) return;
+    if (rt->abz_running) {
+        zvp_abz_stop(rt, 0u);
+    }
+    rt->abz_mode = (uint8_t)((rt->abz_mode + 1u) % 3u);
+#if !defined(ZVP_HOST_TEST)
+    (void)zvp_bridge_set_zoom_range_mode(rt->abz_mode);
+#endif
+    abz_poll_live(rt, zvp_monotonic_ms());
+    rt->abz_state = 0u;
+    rt->abz_msg_until_ms = 0u;
+    zvp_runtime_save_prefs();
+    zvp_ui_refresh(&rt->ui);
+    zvp_ui_sync_overlay(&rt->ui);
+}
+
+void zvp_abz_trigger_pull(zvp_runtime_t *rt, uint8_t target)
+{
+    if (!rt) return;
+    uint64_t now_ms = zvp_monotonic_ms();
+    if (rt->abz_running && target == 0u) {
+        zvp_abz_stop(rt, 0u);
+        return;
+    }
+#if !defined(ZVP_HOST_TEST)
+    if (!rt->abz_live_mode_valid || rt->abz_live_mode != rt->abz_mode) {
+        (void)zvp_bridge_set_zoom_range_mode(rt->abz_mode);
+    }
+#endif
+    abz_poll_live(rt, now_ms);
+    if (!rt->abz_live_mag_valid || rt->abz_live_mag < 100) {
+        zvp_abz_stop(rt, 4u);
+        return;
+    }
+
+    uint8_t want = target;
+    if (want == 0u) {
+        if (!rt->abz_a_valid || !rt->abz_b_valid) {
+            zvp_abz_stop(rt, 7u);
+            return;
+        }
+        if (rt->abz_last_target == 2u) {
+            want = 1u;
+        } else if (rt->abz_last_target == 1u) {
+            want = 2u;
+        } else {
+            int32_t da = rt->abz_a_mag - rt->abz_live_mag;
+            int32_t db = rt->abz_b_mag - rt->abz_live_mag;
+            if (da < 0) da = -da;
+            if (db < 0) db = -db;
+            want = (db >= da) ? 2u : 1u;
+        }
+    }
+    if ((want == 1u && !rt->abz_a_valid) || (want == 2u && !rt->abz_b_valid)) {
+        zvp_abz_stop(rt, 7u);
+        return;
+    }
+
+    int32_t t_mag = (want == 1u) ? rt->abz_a_mag : rt->abz_b_mag;
+    uint8_t init_dir = 0u;
+    int init_spd = 0;
+    if (zvp_abz_eval_step(t_mag, rt->abz_live_mag, rt->abz_live_mag,
+                          rt->abz_speed, &init_dir, &init_spd) == 1) {
+        rt->abz_target = want;
+        rt->abz_last_target = want;
+        zvp_abz_stop(rt, 2u);
+        return;
+    }
+
+    rt->abz_running = true;
+    rt->abz_target = want;
+    rt->abz_last_target = want;
+    rt->abz_state = 1u;
+    rt->abz_err = 0;
+    rt->abz_opp_cnt = 0u;
+    rt->abz_stall_cnt = 0u;
+    rt->abz_steps = 0u;
+    rt->abz_start_mag = rt->abz_live_mag;
+    rt->abz_last_mag = rt->abz_live_mag;
+    rt->abz_last_dir = 0u;
+    rt->abz_post_pending = false;
+    rt->abz_start_ms = now_ms;
+    rt->abz_last_move_ms = now_ms;
+    rt->abz_last_drive_ms = 0u;
+    rt->abz_msg_until_ms = now_ms + 30000u;
+    zvp_logf("[abz] start -> %s cur=%d target=%d mode=%u spd=%u",
+             (want == 1u) ? "A" : "B", (int)rt->abz_live_mag, (int)t_mag,
+             (unsigned)rt->abz_mode, (unsigned)rt->abz_speed);
+    zvp_ui_refresh(&rt->ui);
+    zvp_ui_sync_overlay(&rt->ui);
+}
 #endif /* ZVP_FEAT_ZOOM_LEVER */
 
 static bool mod_input_tick(zvp_runtime_t *rt, uint64_t now_ms,
@@ -1721,6 +2053,11 @@ static bool mod_input_tick(zvp_runtime_t *rt, uint64_t now_ms,
             rt->rack_running = false;
             rt->rack_state = 0u;
             rt->rack_msg_until_ms = 0u;
+            if (out_need_ui_refresh) *out_need_ui_refresh = true;
+            if (out_need_overlay_sync) *out_need_overlay_sync = true;
+        }
+        if (rt->abz_running) {
+            zvp_abz_stop(rt, 0u);
             if (out_need_ui_refresh) *out_need_ui_refresh = true;
             if (out_need_overlay_sync) *out_need_overlay_sync = true;
         }
@@ -1888,6 +2225,135 @@ static bool mod_input_tick(zvp_runtime_t *rt, uint64_t now_ms,
         }
     }
 
+    /* A-B Zooming 消息提示自动消失 */
+    if (!rt->abz_running && rt->abz_msg_until_ms != 0u && now_ms >= rt->abz_msg_until_ms) {
+        rt->abz_msg_until_ms = 0u;
+        if (rt->abz_state != 0u) {
+            rt->abz_state = 0u;
+            if (out_need_ui_refresh) *out_need_ui_refresh = true;
+        }
+        if (out_need_overlay_sync) *out_need_overlay_sync = true;
+    }
+
+    /* A-B Zooming 停稳 220ms 后复检最终倍率 */
+    if (!rt->abz_running && rt->abz_post_pending &&
+        rt->abz_last_drive_ms != 0u && now_ms >= rt->abz_last_drive_ms &&
+        (now_ms - rt->abz_last_drive_ms) >= 220u) {
+        rt->abz_post_pending = false;
+        abz_poll_live(rt, now_ms);
+        if (rt->abz_hud_visible && out_need_ui_refresh) *out_need_ui_refresh = true;
+        if (out_need_overlay_sync) *out_need_overlay_sync = true;
+    }
+
+    /* A-B Zooming 闭环驱动引擎 (~50ms 采样 + 连续驱动 + 自动停机) */
+    if (rt->abz_running) {
+        if (rt->abz_last_drive_ms == 0u ||
+            (now_ms >= rt->abz_last_drive_ms && (now_ms - rt->abz_last_drive_ms) >= 50u)) {
+            abz_poll_live(rt, now_ms);
+            if (!rt->abz_live_mag_valid || rt->abz_live_mag < 100) {
+                zvp_abz_stop(rt, 4u);
+                if (out_need_ui_refresh) *out_need_ui_refresh = true;
+                if (out_need_overlay_sync) *out_need_overlay_sync = true;
+                return false;
+            }
+            if (rt->abz_start_ms != 0u && now_ms >= rt->abz_start_ms &&
+                (now_ms - rt->abz_start_ms) >= 25000u) {
+                rt->abz_post_pending = true;
+                zvp_abz_stop(rt, 5u);
+                zvp_logf("[abz] timeout steps=%u mag=%d", (unsigned)rt->abz_steps, (int)rt->abz_live_mag);
+                if (out_need_ui_refresh) *out_need_ui_refresh = true;
+                if (out_need_overlay_sync) *out_need_overlay_sync = true;
+                return false;
+            }
+
+            int32_t t_mag = (rt->abz_target == 1u) ? rt->abz_a_mag : rt->abz_b_mag;
+            uint8_t step_dir = 0u;
+            int step_drv = 0;
+            int ev = zvp_abz_eval_step(t_mag, rt->abz_live_mag, rt->abz_start_mag,
+                                       rt->abz_speed, &step_dir, &step_drv);
+            if (ev != 0) {
+                rt->abz_post_pending = true;
+                zvp_abz_stop(rt, (ev == 1) ? 2u : 6u);
+                zvp_logf("[abz] %s target=%s(%d) cur=%d steps=%u",
+                         (ev == 1) ? "arrived" : "invalid",
+                         (rt->abz_target == 1u) ? "A" : "B",
+                         (int)t_mag, (int)rt->abz_live_mag, (unsigned)rt->abz_steps);
+                if (out_need_ui_refresh) *out_need_ui_refresh = true;
+                if (out_need_overlay_sync) *out_need_overlay_sync = true;
+                return false;
+            }
+
+            if (rt->abz_steps > 0u) {
+                int32_t delta = rt->abz_live_mag - rt->abz_last_mag;
+                if (delta != 0) {
+                    bool moved_wrong = (step_dir == 1u && delta < -3) || (step_dir == 2u && delta > 3);
+                    if (moved_wrong && !rt->abz_dir_inverted) {
+                        rt->abz_opp_cnt++;
+                        if (rt->abz_opp_cnt >= 2u) {
+                            rt->abz_dir_inverted = true;
+                            rt->abz_opp_cnt = 0u;
+                            rt->abz_last_dir = 0u;
+                            (void)zvp_bridge_zoom_drive_step(0u, 0, NULL);
+                            zvp_logf("[abz] detected inverted dir, flipped mapping");
+                        }
+                    } else {
+                        rt->abz_opp_cnt = 0u;
+                    }
+                    rt->abz_last_mag = rt->abz_live_mag;
+                    rt->abz_last_move_ms = now_ms;
+                    rt->abz_stall_cnt = 0u;
+                } else {
+                    rt->abz_stall_cnt++;
+                    uint64_t idle_ms = (rt->abz_last_move_ms != 0u && now_ms >= rt->abz_last_move_ms)
+                                           ? (now_ms - rt->abz_last_move_ms)
+                                           : 0u;
+                    if (rt->abz_steps >= 6u && idle_ms >= 1800u) {
+                        rt->abz_post_pending = true;
+                        uint8_t st = (rt->abz_mode == 0u && rt->abz_live_mag == 100) ? 3u : 5u;
+                        zvp_abz_stop(rt, st);
+                        zvp_logf("[abz] limit/stall mode=%u mag=%d steps=%u",
+                                 (unsigned)rt->abz_mode, (int)rt->abz_live_mag, (unsigned)rt->abz_steps);
+                        if (out_need_ui_refresh) *out_need_ui_refresh = true;
+                        if (out_need_overlay_sync) *out_need_overlay_sync = true;
+                        return false;
+                    }
+                }
+            }
+
+            uint8_t hw = abz_hw_dir(rt, step_dir);
+            if (rt->abz_steps == 0u || step_dir != rt->abz_last_dir || (rt->abz_steps % 6u) == 0u) {
+                int native_rc = 0;
+                int rc = zvp_bridge_zoom_drive_step(hw, step_drv, &native_rc);
+                if (rc != 0 || (native_rc == 0 && rc < 0)) {
+                    rt->abz_err = (native_rc != 0) ? native_rc : rc;
+                    zvp_abz_stop(rt, 6u);
+                    zvp_logf("[abz] drive err native_rc=%d rc=%d", native_rc, rc);
+                    return false;
+                }
+            }
+            rt->abz_last_drive_ms = now_ms;
+            rt->abz_msg_until_ms = now_ms + 1800u;
+            rt->abz_steps++;
+            rt->abz_last_dir = step_dir;
+            if (rt->abz_hud_visible && out_need_ui_refresh) *out_need_ui_refresh = true;
+            if (out_need_overlay_sync) *out_need_overlay_sync = true;
+        }
+        return false;
+    }
+
+    if (rt->abz_hud_visible &&
+        (rt->abz_last_poll_ms == 0u ||
+         (now_ms >= rt->abz_last_poll_ms && (now_ms - rt->abz_last_poll_ms) >= 220u))) {
+        int32_t old_mag = rt->abz_live_mag;
+        uint8_t old_md = rt->abz_live_mode;
+        bool old_mv = rt->abz_live_mag_valid;
+        abz_poll_live(rt, now_ms);
+        if ((old_mag != rt->abz_live_mag || old_md != rt->abz_live_mode ||
+             old_mv != rt->abz_live_mag_valid) && out_need_ui_refresh) {
+            *out_need_ui_refresh = true;
+        }
+    }
+
     if (rt->zoom_focus_post_pending && rt->zoom_focus_last_drive_ms != 0u &&
         now_ms >= rt->zoom_focus_last_drive_ms &&
         (now_ms - rt->zoom_focus_last_drive_ms) >= 240u) {
@@ -2046,6 +2512,15 @@ static void mod_input_power_quiesce(zvp_runtime_t *rt)
     rt->rack_running = false;
     rt->rack_state = 0u;
     rt->rack_msg_until_ms = 0u;
+    if (rt->abz_running || rt->abz_last_dir != 0u) {
+#if !defined(ZVP_HOST_TEST)
+        (void)zvp_bridge_zoom_drive_step(0u, 0, NULL);
+#endif
+    }
+    rt->abz_running = false;
+    rt->abz_last_dir = 0u;
+    rt->abz_state = 0u;
+    rt->abz_msg_until_ms = 0u;
 #endif
 }
 
@@ -2058,6 +2533,8 @@ static bool mod_input_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now_ms)
         rt->zoom_focus_pending_dir != 0u ||
         rt->zoom_focus_post_pending ||
         rt->rack_running ||
+        rt->abz_running ||
+        rt->abz_post_pending ||
         __atomic_load_n(&rt->input.zoom_focus_far_req_seq, __ATOMIC_ACQUIRE) != rt->handled_zoom_focus_far_seq ||
         __atomic_load_n(&rt->input.zoom_focus_near_req_seq, __ATOMIC_ACQUIRE) != rt->handled_zoom_focus_near_seq ||
         __atomic_load_n(&rt->input.zoom_rack_toggle_seq, __ATOMIC_ACQUIRE) != rt->rack_handled_toggle_seq) {
@@ -2088,6 +2565,14 @@ static int mod_input_reset_factory(zvp_runtime_t *rt)
     rt->rack_b_valid = false;
     rt->rack_state = 0u;
     rt->rack_msg_until_ms = 0u;
+    rt->abz_speed = 1u;
+    rt->abz_mode = 1u;
+    rt->abz_hud_visible = false;
+    rt->abz_running = false;
+    rt->abz_a_valid = false;
+    rt->abz_b_valid = false;
+    rt->abz_state = 0u;
+    rt->abz_msg_until_ms = 0u;
 #endif
     zvp_input_set_safety_hotkey(&rt->input, 0u);
     int zoom_rc = zvp_runtime_sync_zoom_backup();

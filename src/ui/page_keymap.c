@@ -284,6 +284,9 @@ static void build_action_list(void)
         }
     }
     for (int i = 0; i < (int)ZVP_RPF_COUNT && s_km.act_cnt < KM_ACTION_MAX; ++i) {
+#if !ZVP_FEAT_COLOR_CAL
+        if (i == (int)ZVP_RPF_FALSE_COLOR) continue;
+#endif
         s_km.act_values[s_km.act_cnt++] = zvp_ract_plugin((zvp_remap_plugin_func_t)i);
     }
 }
@@ -661,12 +664,12 @@ void zvp_ui_keymap_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
 
     /* 1. 实体按键与呼出键子页 */
     s_km.keys_box = make_subpage_box(parent);
-    s_km.keys_head = zvp_ui_make_m1_subhead(
+    s_km.keys_head = zvp_ui_v2_subhead_create(
         s_km.keys_box,
         ZVP_TR("实体按键", "Key Assign", "Phím cứng", "ボタン割当", "ปุ่มกด", "Tombol Fisik", "實體按鍵"),
         on_keys_back_clicked, NULL,
-        &s_km.btn_keys_back, &s_km.lbl_keys_hint);
-    s_km.keys_list = make_scroll_list(s_km.keys_box, 62, 358);
+        &s_km.btn_keys_back, NULL);
+    s_km.keys_list = make_scroll_list(s_km.keys_box, 50, 342);
 
     for (int r = 0; r < KM_KEYS_ROWS; ++r) {
         const char *name = (r == 0)
@@ -696,12 +699,12 @@ void zvp_ui_keymap_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
 
     /* 2. Fn 组合键联动子页 */
     s_km.combo_box = make_subpage_box(parent);
-    s_km.combo_head = zvp_ui_make_m1_subhead(
+    s_km.combo_head = zvp_ui_v2_subhead_create(
         s_km.combo_box,
         ZVP_TR("Fn 组合键", "Fn Combos", "Tổ hợp Fn", "Fn 連動", "ปุ่มร่วม Fn", "Kombinasi Fn", "Fn 組合鍵"),
         on_combo_back_clicked, NULL,
-        &s_km.btn_combo_back, &s_km.lbl_combo_hint);
-    s_km.combo_list = make_scroll_list(s_km.combo_box, 62, 358);
+        &s_km.btn_combo_back, NULL);
+    s_km.combo_list = make_scroll_list(s_km.combo_box, 50, 342);
 
     for (int r = 0; r < KM_COMBO_ROWS; ++r) {
         const char *name = (r == 0)
@@ -731,10 +734,9 @@ void zvp_ui_keymap_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
 
     /* 3. 动作网格三级页 */
     s_km.act_box = make_subpage_box(parent);
-    s_km.act_head = zvp_ui_make_m1_subhead(s_km.act_box, "", on_act_back_clicked, NULL,
-                                           &s_km.btn_act_back, &s_km.lbl_act_hint);
-    s_km.lbl_act_title = lv_obj_get_child(s_km.act_head, 2);
-    s_km.act_grid = make_scroll_grid(s_km.act_box, 66, 352);
+    s_km.act_head = zvp_ui_v2_subhead_create(s_km.act_box, "", on_act_back_clicked, NULL,
+                                             &s_km.btn_act_back, &s_km.lbl_act_title);
+    s_km.act_grid = make_scroll_grid(s_km.act_box, 50, 342);
 
     build_action_list();
     for (int i = 0; i < s_km.act_cnt; ++i) {
@@ -753,12 +755,12 @@ void zvp_ui_keymap_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
 
     /* 4. 呼出键选择三级页 */
     s_km.hk_box = make_subpage_box(parent);
-    s_km.hk_head = zvp_ui_make_m1_subhead(
+    s_km.hk_head = zvp_ui_v2_subhead_create(
         s_km.hk_box,
         ZVP_TR("插件菜单呼出键", "Menu Hotkey", "Phím menu", "メニュー呼出", "ปุ่มเปิดเมนู", "Tombol Menu", "外掛選單快捷鍵"),
         on_hk_back_clicked, NULL,
-        &s_km.btn_hk_back, &s_km.lbl_hk_hint);
-    s_km.hk_grid = make_scroll_grid(s_km.hk_box, 66, 352);
+        &s_km.btn_hk_back, NULL);
+    s_km.hk_grid = make_scroll_grid(s_km.hk_box, 50, 342);
 
     s_km.hk_cnt = 0;
     for (int k = 0; k < (int)ZVP_RK_COUNT; ++k) {
@@ -818,6 +820,23 @@ void zvp_ui_keymap_subpage_reset(void)
 bool zvp_ui_keymap_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
 {
     lv_obj_t *cur = ui->focused_obj;
+
+    if (act_mask & ZVP_ACT_CLOSE_MENU) {
+        if (s_km.submode == KM_SUB_ACTION) {
+            if (s_km.editing_combo) return_to_combo(ui, 1 + (int)s_km.cur_combo);
+            else                    return_to_keys(ui, 1 + (int)s_km.cur_key);
+            return true;
+        }
+        if (s_km.submode == KM_SUB_MENUHK) {
+            return_to_keys(ui, 0);
+            return true;
+        }
+        if (s_km.submode == KM_SUB_KEYS || s_km.submode == KM_SUB_COMBO) {
+            exit_to_parent(ui);
+            return true;
+        }
+        return false;
+    }
 
     if (s_km.submode == KM_SUB_KEYS) {
         if (cur == s_km.btn_keys_back) {

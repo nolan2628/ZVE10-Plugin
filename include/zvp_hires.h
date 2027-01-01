@@ -60,6 +60,9 @@ extern "C" {
 #define ZVP_HIRES_ORIL_DATA_SZ    0x000D7A20u
 
 #define ZVP_HIRES_SITE_COUNT      33u
+#define ZVP_HD60_SITE_COUNT       6u
+#define ZVP_HD5060_SITE_COUNT     12u
+#define ZVP_HD120_SITE_COUNT      2u
 #define ZVP_HIRES_CORE_SITE_COUNT 11u
 #define ZVP_HIRES_MP4_DIM_SITE    32u
 #define ZVP_HIRES_MAX_SITE_BYTES  42u
@@ -95,6 +98,18 @@ typedef enum {
     ZVP_HIRES_MODE_HD_10B_422_150M = 17,
     ZVP_HIRES_MODE_HD_10B_422_200M = 18,
     ZVP_HIRES_MODE_49K_4K_200M = 19,
+    /* [Experimental] 50p/60p 全幅合并采样 HD 档位 (HD rows 10/11: 59.94p / 50p) */
+    ZVP_HIRES_MODE_HD5060_8B_420_100M = 20,
+    ZVP_HIRES_MODE_HD5060_8B_420_150M = 21,
+    ZVP_HIRES_MODE_HD5060_8B_420_200M = 22,
+    ZVP_HIRES_MODE_HD5060_8B_422_50M  = 23,
+    ZVP_HIRES_MODE_HD5060_8B_422_100M = 24,
+    ZVP_HIRES_MODE_HD5060_8B_422_150M = 25,
+    ZVP_HIRES_MODE_HD5060_8B_422_200M = 26,
+    ZVP_HIRES_MODE_HD5060_10B_422_50M  = 27,
+    ZVP_HIRES_MODE_HD5060_10B_422_100M = 28,
+    ZVP_HIRES_MODE_HD5060_10B_422_150M = 29,
+    ZVP_HIRES_MODE_HD5060_10B_422_200M = 30,
     ZVP_HIRES_MODE_COUNT
 } zvp_hires_mode_t;
 
@@ -127,6 +142,9 @@ typedef struct zvp_hires_platform_ops {
 typedef struct zvp_hires_ctx {
     bool initialized;
     zvp_hires_mode_t mode;
+    bool             hd60_100m;
+    uint8_t          hd60_rate;  /* 0=Stock 50M, 1=100M, 2=150M, 3=200M */
+    uint8_t          hd120_rate; /* 0=Stock 100M, 1=150M, 2=200M */
     zvp_hires_err_t  last_err;
     int32_t  last_err_site; /* 出错位点索引 (0..10), 无错为 -1 */
     uint32_t last_written;  /* 最近一次实际发生字节改写的位点数 */
@@ -146,6 +164,21 @@ typedef struct zvp_hires_ctx {
 const zvp_hires_site_t *zvp_hires_get_sites(uint32_t *out_count);
 
 /**
+ * @brief 获取 1080p 50p/60p (HD rows 10/11) 补丁位点只读表（供校验与测试）。
+ */
+const zvp_hires_site_t *zvp_hires_get_hd60_sites(uint32_t *out_count);
+
+/**
+ * @brief 获取 OpenGate 50p/60p (HD rows 10/11 + sub 10/11 + SSYC +0x190) 补丁位点只读表。
+ */
+const zvp_hires_site_t *zvp_hires_get_hd5060_sites(uint32_t *out_count);
+
+/**
+ * @brief 获取 1080p 100p/120p (HD rows 06/07) 补丁位点只读表（供校验与测试）。
+ */
+const zvp_hires_site_t *zvp_hires_get_hd120_sites(uint32_t *out_count);
+
+/**
  * @brief 初始化超采模块上下文（纯内存状态置为 OFF，不修改物理内存）。
  */
 void zvp_hires_init(zvp_hires_ctx_t *ctx, const zvp_hires_platform_ops_t *ops);
@@ -155,6 +188,24 @@ void zvp_hires_init(zvp_hires_ctx_t *ctx, const zvp_hires_platform_ops_t *ops);
  * @return 0 成功；负值失败（若写失败已自动回滚至原厂字节）。
  */
 int zvp_hires_set_mode(zvp_hires_ctx_t *ctx, zvp_hires_mode_t mode);
+
+/**
+ * @brief 独立设置 1080p 50p/60p 码率档位 (0=50M原厂, 1=100M, 2=150M, 3=200M, High@L5.1/8slices)。
+ * @return 0 成功；负值失败。
+ */
+int zvp_hires_set_hd60_tier(zvp_hires_ctx_t *ctx, uint8_t tier);
+
+/**
+ * @brief 独立开关 1080p 50p/60p 100M 高码率 (兼容旧接口，等价于 tier=1/0)。
+ * @return 0 成功；负值失败。
+ */
+int zvp_hires_set_hd60_100m(zvp_hires_ctx_t *ctx, bool enable);
+
+/**
+ * @brief 独立设置 1080p 100p/120p 码率档位 (0=100M原厂, 1=150M, 2=200M, High@L5.1/8slices)。
+ * @return 0 成功；负值失败。
+ */
+int zvp_hires_set_hd120_tier(zvp_hires_ctx_t *ctx, uint8_t tier);
 
 /**
  * @brief 关闭超采并强制还原全部分支为原厂字节（供退出或全量复位调用）。
@@ -199,7 +250,8 @@ void zvp_hires_host_set_orig_cb(int (*cb)(void *self, const uint8_t *param),
  */
 static inline bool zvp_hires_is_enabled(const zvp_hires_ctx_t *ctx)
 {
-    return ctx && ctx->mode != ZVP_HIRES_MODE_OFF;
+    return ctx && (ctx->mode != ZVP_HIRES_MODE_OFF || ctx->hd60_rate != 0u ||
+                   ctx->hd120_rate != 0u || ctx->hd60_100m);
 }
 
 static inline bool zvp_hires_is_49k_mode(zvp_hires_mode_t mode)
@@ -208,16 +260,23 @@ static inline bool zvp_hires_is_49k_mode(zvp_hires_mode_t mode)
            mode == ZVP_HIRES_MODE_49K_4K_200M;
 }
 
+static inline bool zvp_hires_is_hd5060_mode(zvp_hires_mode_t mode)
+{
+    return mode >= ZVP_HIRES_MODE_HD5060_8B_420_100M && mode <= ZVP_HIRES_MODE_HD5060_10B_422_200M;
+}
+
 static inline bool zvp_hires_is_hd_mode(zvp_hires_mode_t mode)
 {
-    return mode >= ZVP_HIRES_MODE_HD_8B_420_100M && mode <= ZVP_HIRES_MODE_HD_10B_422_200M;
+    return (mode >= ZVP_HIRES_MODE_HD_8B_420_100M && mode <= ZVP_HIRES_MODE_HD_10B_422_200M) ||
+           zvp_hires_is_hd5060_mode(mode);
 }
 
 typedef enum {
     ZVP_MOVIE_SPEC_STOCK = 0,
-    ZVP_MOVIE_SPEC_4K_30P = 1, /* XAVC S 4K: NTSC 30p 100M / PAL 25p 100M */
-    ZVP_MOVIE_SPEC_HD_24P = 2, /* XAVC S HD: 24p 50M */
-    ZVP_MOVIE_SPEC_HD_30P = 3  /* XAVC S HD: NTSC 30p 50M / PAL 25p 50M */
+    ZVP_MOVIE_SPEC_4K_30P = 1,   /* XAVC S 4K: NTSC 30p 100M / PAL 25p 100M */
+    ZVP_MOVIE_SPEC_HD_24P = 2,   /* XAVC S HD: 24p 50M */
+    ZVP_MOVIE_SPEC_HD_30P = 3,   /* XAVC S HD: NTSC 30p 50M / PAL 25p 50M */
+    ZVP_MOVIE_SPEC_HD_5060P = 4  /* XAVC S HD: NTSC 60p / PAL 50p (手动切至 XAVC S HD) */
 } zvp_movie_spec_t;
 
 /**
@@ -299,6 +358,18 @@ static inline bool zvp_hires_trial_should_downgrade(uint8_t trial_flag,
 {
     return trial_flag == ZVP_HIRES_TRIAL_FLAG_PENDING &&
            (hires_mode != (uint8_t)ZVP_HIRES_MODE_OFF || og_mode != 0u);
+}
+
+/**
+ * @brief 判断指定的高采/OpenGate 组合是否会改写全局传感器/IMOLA/SSYC/面板比例
+ *        位点（在拍照模式、回放或非录像管线下继续保留会引发花屏/卡死/硬复位）。
+ *        纯编码器码率档位（4.9K->4K 150M/200M、HD 8bit 420 与 50/60p 100M）仅修改
+ *        XAVC S 码率表，不影响拍照管线，返回 false。
+ */
+static inline bool zvp_hires_is_photo_sensitive(uint8_t hires_mode, uint8_t og_mode)
+{
+    return (og_mode != 0u) ||
+           zvp_hires_needs_1080p_container((zvp_hires_mode_t)hires_mode);
 }
 
 #ifdef __cplusplus

@@ -32,6 +32,7 @@ endif()
 
 option(ZVP_FEAT_LUT "启用色彩滤镜引擎与左滑滤镜抽屉 (含 V3 68 款内置滤镜)" ON)
 option(ZVP_FEAT_LUT_LEGACY_V1 "内置 V1Fuji 11 款富士滤镜包 (依赖 ZVP_FEAT_LUT，约占 29 KB)" ON)
+option(ZVP_FEAT_LUT_ARRI_LOGC "内置 ARRI LogC3 / LogC4 曲线包 (依赖 ZVP_FEAT_LUT，约占 8 KB)" ON)
 option(ZVP_FEAT_COLOR_CAL "启用屏幕校色工作台与监看还原" ON)
 option(ZVP_FEAT_NATIVE_TOUCH "启用原厂菜单与 Fn 面板全触控" ON)
 option(ZVP_FEAT_PALETTE "启用二维调色盘浮窗与 Fn 长按呼出 (依赖 ZVP_FEAT_LUT)" ON)
@@ -52,7 +53,7 @@ option(ZVP_FEAT_LIVE_PHOTO "启用实况照片封装与静态封面预览" ON)
 option(ZVP_FEAT_RACK_FOCUS "启用 A-B 自动拉焦浮窗与工具页入口 (依赖 ZVP_FEAT_ZOOM_LEVER)" ON)
 option(ZVP_FEAT_FILTER_LOG "启用拍照滤镜记录模块 (记录 DSC 文件名与滤镜映射)" ON)
 option(ZVP_FEAT_REC_LOCK "启用录像自动锁定 AWB/AE 与手动 AWB 锁定模块" ON)
-option(ZVP_FEAT_CRAW "启用 2K/HD 30P 硬件 cRAW 与 USB 外录模块" OFF)
+option(ZVP_FEAT_CRAW "启用 2K/HD 30P 硬件 cRAW 与 USB 外录模块" ON)
 option(ZVP_FEAT_WIFI_SHELL "启用 Wi-Fi Debug Shell 无线调试服务 (TCP 9023)" OFF)
 option(ZVP_FEAT_BEAUTY_PROBE "启用人像美颜/柔肤只读探针与实验覆盖" ON)
 
@@ -72,6 +73,7 @@ endif()
 set(ZVP_ALL_FEATURES
     LUT
     LUT_LEGACY_V1
+    LUT_ARRI_LOGC
     COLOR_CAL
     NATIVE_TOUCH
     PALETTE
@@ -125,6 +127,10 @@ if(NOT ZVP_EFF_FEAT_LUT)
     if(ZVP_EFF_FEAT_LUT_LEGACY_V1)
         message(STATUS "[ZVP] ZVP_FEAT_LUT=OFF -> 自动关闭 ZVP_FEAT_LUT_LEGACY_V1")
         set(ZVP_EFF_FEAT_LUT_LEGACY_V1 OFF)
+    endif()
+    if(ZVP_EFF_FEAT_LUT_ARRI_LOGC)
+        message(STATUS "[ZVP] ZVP_FEAT_LUT=OFF -> 自动关闭 ZVP_FEAT_LUT_ARRI_LOGC")
+        set(ZVP_EFF_FEAT_LUT_ARRI_LOGC OFF)
     endif()
     if(ZVP_EFF_FEAT_PALETTE)
         message(STATUS "[ZVP] ZVP_FEAT_LUT=OFF -> 自动关闭 ZVP_FEAT_PALETTE")
@@ -446,6 +452,7 @@ if(NOT ZVP_BUILD_HOST_TESTS)
         src/zvp_font_${ZVP_FONT_LANG}24.c
         src/zvp_font_${ZVP_FONT_LANG}20.c
         src/zvp_font_${ZVP_FONT_LANG}18.c
+        src/zvp_font_${ZVP_FONT_LANG}12.c
     )
 
     set(ZVP_ASM_FEATURE_SOURCES "")
@@ -496,7 +503,10 @@ if(NOT ZVP_BUILD_HOST_TESTS)
         list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/overlay_pb_focus.c)
     endif()
     if(ZVP_EFF_FEAT_ZOOM_LEVER)
-        list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/overlay_rack_focus.c)
+        list(APPEND ZVP_UI_FEATURE_SOURCES
+            src/ui/overlay_rack_focus.c
+            src/ui/overlay_zoom_ab.c
+        )
     endif()
     if(ZVP_EFF_FEAT_SAFETY_SHUTTER)
         list(APPEND ZVP_UI_FEATURE_SOURCES src/ui/page_safety.c)

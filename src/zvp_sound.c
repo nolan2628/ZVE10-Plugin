@@ -1518,7 +1518,8 @@ void zvp_sound_init(zvp_sound_mgr_t *mgr)
     memset(mgr, 0, sizeof(*mgr));
     snprintf(mgr->active_bin_path, sizeof(mgr->active_bin_path), "%s", ZVP_SOUND_ACTIVE_BIN_PATH);
     mgr->active_slot = 0x2du;
-    zvp_sound_scan(mgr);
+    /* Defer zvp_sound_scan() until Shutter Sound / Mini Widget is enabled or the Sound menu opens,
+     * avoiding synchronous Fsys opendir/readdir sweeps across all drives during cold boot. */
 }
 
 void zvp_sound_scan(zvp_sound_mgr_t *mgr)

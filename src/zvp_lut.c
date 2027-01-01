@@ -228,6 +228,10 @@ static uint8_t detect_embed_kind(const zvp_lut_ctx_t *ctx, const uint8_t *bytes,
         memcmp(ctx->ops.fuji_slog3_bundle_data, bytes, size) == 0) {
         return 6u;
     }
+    if (ctx->ops.arri_logc_bundle_data && ctx->ops.arri_logc_bundle_len == size &&
+        memcmp(ctx->ops.arri_logc_bundle_data, bytes, size) == 0) {
+        return 7u;
+    }
     return 0u;
 }
 
@@ -867,7 +871,8 @@ static int save_cfg_to_disk(zvp_lut_ctx_t *ctx)
         memcpy(cfg->favorite_ids[f], ctx->favorite_ids[f], ZVP_LUT_ID_BYTES);
     }
     cfg->fav_reserved[0] = (ctx->active_embed_kind == 4u) ? (uint8_t)ZVP_LUT_CFG_FLAG_LEGACY_V1 :
-                           ((ctx->active_embed_kind == 5u) ? (uint8_t)ZVP_LUT_CFG_FLAG_LEGACY_V2 : 0u);
+                           ((ctx->active_embed_kind == 5u) ? (uint8_t)ZVP_LUT_CFG_FLAG_LEGACY_V2 :
+                            ((ctx->active_embed_kind == 7u) ? (uint8_t)ZVP_LUT_CFG_FLAG_ARRI_LOGC : 0u));
     cfg->crc32 = zvp_lut_crc32(cfg, sizeof(*cfg) - sizeof(cfg->crc32));
 
     int rc = ctx->ops.atomic_write_file(ZVP_LUT_DIR_PATH, ZVP_LUT_CFG_PATH, cfg, sizeof(*cfg));
@@ -1967,6 +1972,20 @@ static bool disk_cfg_requests_legacy_v2(const zvp_lut_ctx_t *ctx)
     return res;
 }
 
+static bool disk_cfg_requests_arri_logc(const zvp_lut_ctx_t *ctx)
+{
+    if (!ctx || !ctx->ops.arri_logc_bundle_data || ctx->ops.arri_logc_bundle_len == 0u) {
+        return false;
+    }
+    zvp_lut_cfg_disk_t *cfg = (zvp_lut_cfg_disk_t *)calloc(1u, sizeof(zvp_lut_cfg_disk_t));
+    if (!cfg) {
+        return false;
+    }
+    bool res = read_cfg_from_disk(ctx, cfg) && ((cfg->fav_reserved[0] & ZVP_LUT_CFG_FLAG_ARRI_LOGC) != 0u);
+    free(cfg);
+    return res;
+}
+
 int zvp_lut_load_bundle_and_cfg(zvp_lut_ctx_t *ctx)
 {
     if (!ctx || !ctx->initialized) {
@@ -1977,11 +1996,15 @@ int zvp_lut_load_bundle_and_cfg(zvp_lut_ctx_t *ctx)
     size_t got = 0u;
     const void *refresh_data = ctx->ops.default_bundle_data;
     size_t refresh_len = ctx->ops.default_bundle_len;
-    /* 若用户此前显式选择内置 V1Fuji，则刷新/回退同样保留 V1Fuji 包 */
+    /* 若用户此前显式选择内置 V1Fuji 或 ARRI LogC，则刷新/回退同样保留对应内置包 */
     if (disk_cfg_requests_legacy_v1(ctx) &&
         ctx->ops.legacy_v1_bundle_data && ctx->ops.legacy_v1_bundle_len > 0u) {
         refresh_data = ctx->ops.legacy_v1_bundle_data;
         refresh_len = ctx->ops.legacy_v1_bundle_len;
+    } else if (disk_cfg_requests_arri_logc(ctx) &&
+               ctx->ops.arri_logc_bundle_data && ctx->ops.arri_logc_bundle_len > 0u) {
+        refresh_data = ctx->ops.arri_logc_bundle_data;
+        refresh_len = ctx->ops.arri_logc_bundle_len;
     }
     if (ctx->ops.read_file &&
         ctx->ops.read_file(ZVP_LUT_BUNDLE_PATH, ctx->bundle_bytes, sizeof(ctx->bundle_bytes), &got) == 0) {
@@ -3132,10 +3155,12 @@ int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
 
     bool has_legacy_v2 = (ctx->ops.legacy_v2_bundle_data && ctx->ops.legacy_v2_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_legacy_v1 = (ctx->ops.legacy_v1_bundle_data && ctx->ops.legacy_v1_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
+    bool has_arri_logc = (ctx->ops.arri_logc_bundle_data && ctx->ops.arri_logc_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_fuji_slog3 = (ctx->ops.fuji_slog3_bundle_data && ctx->ops.fuji_slog3_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_fuji12 = (ctx->ops.fuji12_bundle_data && ctx->ops.fuji12_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     bool has_arri10 = (ctx->ops.arri10_bundle_data && ctx->ops.arri10_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
     uint32_t reserve = 1u + (has_legacy_v2 ? 1u : 0u) + (has_legacy_v1 ? 1u : 0u) +
+                       (has_arri_logc ? 1u : 0u) +
                        (has_fuji_slog3 ? 1u : 0u) + (has_fuji12 ? 1u : 0u) + (has_arri10 ? 1u : 0u);
     uint32_t sd_cnt = 0u;
     uint32_t cap_for_sd = (max_items > reserve) ? (max_items - reserve) : 0u;
@@ -3167,6 +3192,11 @@ int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
         append_embedded_item(ctx, out_items, max_items, &total,
                              ctx->ops.legacy_v1_bundle_data, ctx->ops.legacy_v1_bundle_len,
                              ZVP_TR("内置 V1Fuji", "Built V1Fuji", "V1Fuji cài sẵn", "内蔵 V1Fuji", "V1Fuji ในตัว", "Bawaan V1Fuji", "內建 V1Fuji"), ZVP_LUT_EMBED_LEGACY_V1_PATH, 4u);
+    }
+    if (has_arri_logc) {
+        append_embedded_item(ctx, out_items, max_items, &total,
+                             ctx->ops.arri_logc_bundle_data, ctx->ops.arri_logc_bundle_len,
+                             ZVP_TR("内置 ARRI LogC", "Built ARRI LogC", "ARRI LogC cài sẵn", "内蔵 ARRI LogC", "ARRI LogC ในตัว", "Bawaan ARRI LogC", "內建 ARRI LogC"), ZVP_LUT_EMBED_ARRI_LOGC_PATH, 7u);
     }
     if (has_fuji_slog3) {
         append_embedded_item(ctx, out_items, max_items, &total,
@@ -3282,7 +3312,8 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
         return src;
     }
 
-    const char *src_tag = (ctx->active_embed_kind == 6u) ? ZVP_TR("内置富士SL3", "Fuji SL3", "Fuji SL3", "内蔵FujiSL3", "ฟูจิ SL3", "Fuji SL3", "內建富士SL3") :
+    const char *src_tag = (ctx->active_embed_kind == 7u) ? ZVP_TR("内置 ARRI LogC", "Built ARRI LogC", "ARRI LogC cài sẵn", "内蔵 ARRI LogC", "ARRI LogC ในตัว", "Bawaan ARRI LogC", "內建 ARRI LogC") :
+                          (ctx->active_embed_kind == 6u) ? ZVP_TR("内置富士SL3", "Fuji SL3", "Fuji SL3", "内蔵FujiSL3", "ฟูจิ SL3", "Fuji SL3", "內建富士SL3") :
                           (ctx->active_embed_kind == 5u) ? ZVP_TR("内置 V2", "Built V2", "Gói V2", "内蔵 V2", "ในตัว V2", "Bawaan V2", "內建 V2") :
                           (ctx->active_embed_kind == 4u) ? ZVP_TR("内置 V1Fuji", "Built V1Fuji", "V1Fuji cài sẵn", "内蔵 V1Fuji", "V1Fuji ในตัว", "Bawaan V1Fuji", "內建 V1Fuji") :
                           (ctx->active_embed_kind == 3u) ? ZVP_TR("内置阿莱10", "Built-in A10", "Gói ARRI 10", "内蔵 ARRI10", "ในตัว A10", "Bawaan A10", "內建阿萊10") :
@@ -3316,6 +3347,9 @@ int zvp_lut_hot_import_item(zvp_lut_ctx_t *ctx, const zvp_lut_sd_item_t *item)
         } else if (strcmp(item->path, ZVP_LUT_EMBED_ARRI10_PATH) == 0) {
             bdata = ctx->ops.arri10_bundle_data;
             blen = ctx->ops.arri10_bundle_len;
+        } else if (strcmp(item->path, ZVP_LUT_EMBED_ARRI_LOGC_PATH) == 0) {
+            bdata = ctx->ops.arri_logc_bundle_data;
+            blen = ctx->ops.arri_logc_bundle_len;
         }
         if (!bdata || blen == 0u) {
             return -ENOENT;

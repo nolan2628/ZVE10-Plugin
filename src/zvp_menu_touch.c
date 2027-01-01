@@ -24,6 +24,10 @@
  * SOFTWARE.
  */
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #if defined(__arm__) && !defined(ZVP_HOST_TEST)
 #include <dlfcn.h>
 __asm__(".symver dlsym, dlsym@GLIBC_2.4");

@@ -121,6 +121,7 @@ typedef enum {
     ZVP_RPF_TOGGLE_POSE_GUIDE,  /* 开关人像姿势引导 */
     ZVP_RPF_MODE_DIAL,          /* 呼出虚拟模式拨盘 */
     ZVP_RPF_CLOSE_MENU,         /* 关闭菜单/抽屉 */
+    ZVP_RPF_FALSE_COLOR,        /* 假色监看开关 */
     ZVP_RPF_COUNT
 } zvp_remap_plugin_func_t;
 
@@ -172,6 +173,7 @@ typedef struct {
     uint32_t replay_keycode;/* 原厂功能要重放的键码；0 = 不重放 */
     bool     consumed;      /* 是否吞掉原始按键事件 */
     bool     replay_original; /* 短按未配置自定义：回放原按键按下+松开（恢复原厂短按行为） */
+    bool     toggle_false_color; /* 插件假色开关请求（走 atomic false_color_toggle_seq） */
 } zvp_remap_result_t;
 
 /* ---------------------------------------------------------------------------

@@ -4,14 +4,12 @@
 #define ZVP_FBRK_SUB_ROW_COUNT 5
 
 typedef struct zvp_fbrk_sub_ctx {
-    lv_obj_t *root;
-    lv_obj_t *btn_back;
-    lv_obj_t *lbl_head_info;
-    lv_obj_t *lbl_status;
-
-    zvp_ui_pm_row_t rows[ZVP_FBRK_SUB_ROW_COUNT];
-    int             editing_row;
-    void          (*on_exit)(zvp_ui_t *ui);
+    lv_obj_t           *root;
+    lv_obj_t           *btn_back;
+    zvp_ui_v2_subrow_t  rows[ZVP_FBRK_SUB_ROW_COUNT];
+    lv_obj_t           *status_box;
+    lv_obj_t           *status_lbl;
+    void              (*on_exit)(zvp_ui_t *ui);
 } zvp_fbrk_sub_ctx_t;
 
 typedef struct zvp_fbrk_hud_ctx {
@@ -168,58 +166,58 @@ static int fbrk_load_favorites(zvp_runtime_t *rt)
 static void on_fbrk_back_clicked(lv_event_t *e)
 {
     (void)e;
-    s_fbrk.editing_row = -1;
-    for (int i = 0; i < ZVP_FBRK_SUB_ROW_COUNT; ++i) {
-        zvp_ui_set_row_editing(s_fbrk.rows[i].row, false);
-    }
     zvp_runtime_t *rt = zvp_runtime_get();
     if (rt && s_fbrk.on_exit) {
         s_fbrk.on_exit(&rt->ui);
     }
 }
 
-static void on_fbrk_minus_clicked(lv_event_t *e)
+static void on_fbrk_sub_press(void *ud)
 {
-    uint32_t row_idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    uint32_t r = (uint32_t)(uintptr_t)ud;
     zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt || row_idx >= ZVP_FBRK_SUB_ROW_COUNT) return;
-    bool rep = (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED_REPEAT);
-    zvp_ui_set_focus_obj(&rt->ui, s_fbrk.rows[row_idx].row);
-    fbrk_apply_slot_step(rt, row_idx, -1, rep ? "touch_minus_rep" : "touch_minus");
-}
-
-static void on_fbrk_plus_clicked(lv_event_t *e)
-{
-    uint32_t row_idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt || row_idx >= ZVP_FBRK_SUB_ROW_COUNT) return;
-    bool rep = (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED_REPEAT);
-    zvp_ui_set_focus_obj(&rt->ui, s_fbrk.rows[row_idx].row);
-    fbrk_apply_slot_step(rt, row_idx, 1, rep ? "touch_plus_rep" : "touch_plus");
-}
-
-static void fbrk_row_action(zvp_runtime_t *rt, uint32_t row_idx, const char *src)
-{
-    if (!rt || row_idx >= ZVP_FBRK_SUB_ROW_COUNT) {
-        return;
-    }
-    if (row_idx <= 2u) {
-        fbrk_apply_slot_step(rt, row_idx, 1, src);
-    } else if (row_idx == 3u) {
+    if (!rt || r >= ZVP_FBRK_SUB_ROW_COUNT) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_fbrk.rows[r].row);
+    if (r == 0u) {
+        zvp_ui_fbrk_toggle_arm(rt, "sub_arm");
+    } else if (r == 4u) {
         (void)fbrk_load_favorites(rt);
         zvp_ui_refresh(&rt->ui);
-    } else if (row_idx == 4u) {
-        zvp_ui_fbrk_toggle_arm(rt, src);
     }
 }
 
-static void on_fbrk_row_clicked(lv_event_t *e)
+static void on_fbrk_sub_cycle(int delta, void *ud)
 {
-    uint32_t row_idx = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    uint32_t r = (uint32_t)(uintptr_t)ud;
     zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt || row_idx >= ZVP_FBRK_SUB_ROW_COUNT) return;
-    zvp_ui_set_focus_obj(&rt->ui, s_fbrk.rows[row_idx].row);
-    fbrk_row_action(rt, row_idx, "touch_row");
+    if (!rt || r < 1u || r > 3u) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_fbrk.rows[r].row);
+    fbrk_apply_slot_step(rt, r - 1u, delta, "sub_cycle");
+}
+
+static void on_fbrk_sub_locked(void *ud)
+{
+    uint32_t r = (uint32_t)(uintptr_t)ud;
+    zvp_runtime_t *rt = zvp_runtime_get();
+    if (!rt || r >= ZVP_FBRK_SUB_ROW_COUNT) return;
+    zvp_ui_set_focus_obj(&rt->ui, s_fbrk.rows[r].row);
+    if (zvp_fbrk_is_active(&rt->fbrk)) {
+        zvp_ui_v2_show_simple_lock(
+            &rt->ui,
+            ZVP_TR("胶片包围武装中", "Film Bracket Armed", "Film Bracket đang bật", "フィルムブラケット待機中", "คร่อมฟิล์มพร้อมทำงานอยู่", "Bracket Film Siaga", "膠片包圍武裝中"),
+            ZVP_TR("武装期间暂锁滤镜槽位更改。", "Slot changes are locked while Film Bracket is armed.", "Không thể đổi khe khi đang bật.", "待機中はスロット変更できません。", "ล็อกการแก้ไขช่องฟิลเตอร์ขณะเปิดพร้อมใช้งาน", "Slot dikunci saat Bracket Film siaga.", "武裝期間暫鎖槽位更改。"),
+            ZVP_TR("1. 请先关闭上方“武装胶片包围”开关。", "1. Toggle Arm Film Bracket OFF above first.", "1. Tắt công tắc Arm Film Bracket ở trên.", "1. 上のスイッチをオフにしてください。", "1. ปิดสวิตช์เปิดใช้งานด้านบนก่อน", "1. Matikan sakelar di atas lebih dulu.", "1. 請先關閉上方開關。"),
+            ZVP_TR("2. 修改槽位后再重新武装拍摄。", "2. Adjust slots A/B/C and re-arm.", "2. Chỉnh lại khe A/B/C rồi bật lại.", "2. スロット変更後に再有効化してください。", "2. ปรับช่อง A/B/C แล้วค่อยเปิดใหม่", "2. Atur ulang slot lalu aktifkan lagi.", "2. 修改後重新武裝。"),
+            ZVP_TR("提示: 已武装状态会直接监听下一次物理快门。", "Note: Armed state intercepts the next shutter press.", "Lưu ý: Trạng thái bật sẽ chờ bấm nút chụp.", "注意: 待機中は次のシャッター押下で発動します。", "หมายเหตุ: สถานะพร้อมจะดักจับการกดชัตเตอร์ครั้งถัดไป", "Catatan: Menunggu tekan rana berikutnya.", "提示: 武裝狀態將監聽下次快門。"));
+    } else {
+        zvp_ui_v2_show_simple_lock(
+            &rt->ui,
+            ZVP_TR("无法武装: 互斥模式启用中", "Cannot Arm: Conflict Active", "Xung đột tính năng", "待機不可: 排他機能有効", "เปิดไม่ได้: มีโหมดอื่นเปิดอยู่", "Konflik Aktif", "無法武裝: 互斥模式啟用中"),
+            ZVP_TR("当前有对焦包围或双重曝光处于启用状态。", "Focus Bracket or Double Exposure is active right now.", "Focus Bracket hoặc Double Exposure đang bật.", "フォーカスブラケットまたは多重露光が有効です。", "Focus Bracket หรือ Double Exposure กำลังเปิดอยู่", "Bracket Fokus / Eksposur Ganda aktif.", "目前有對焦包圍或雙重曝光啟用中。"),
+            ZVP_TR("1. 前往 Tools 关闭当前冲突工具。", "1. Stop/disarm the conflicting tool in Tools.", "1. Tắt tính năng xung đột ở menu Tools.", "1. Tools から競合機能を解除してください。", "1. ปิดโหมดที่ขัดแย้งใน Tools ก่อน", "1. Nonaktifkan alat yang bentrok di Tools.", "1. 請先關閉衝突工具。"),
+            ZVP_TR("2. 返回本页即可开启胶片模拟包围。", "2. Return here to arm Film Bracket.", "2. Quay lại đây để bật Film Bracket.", "2. その後この画面で有効化できます。", "2. กลับมาเปิดใช้หน้านี้ได้ทันที", "2. Kembali ke sini untuk mengaktifkan.", "2. 關閉後即可開啟。"),
+            ZVP_TR("提示: 胶片包围与景深包围、双重曝光不可同时使用。", "Note: Film Bracket cannot run alongside Focus Bracket or Double Exp.", "Lưu ý: Không chạy chung Focus Bracket / Phơi kép.", "注意: フォーカスブラケットや多重露光と併用不可。", "หมายเหตุ: ใช้ร่วมกับ Focus Bracket หรือภาพซ้อนไม่ได้", "Catatan: Tidak bisa dipakai bersama Bracket Fokus / Eksposur Ganda.", "提示: 無法與景深包圍或雙重曝光同開。"));
+    }
 }
 
 void zvp_ui_fbrk_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
@@ -227,70 +225,47 @@ void zvp_ui_fbrk_subpage_build(zvp_ui_t *ui, lv_obj_t *parent,
 {
     (void)ui;
     memset(&s_fbrk, 0, sizeof(s_fbrk));
-    s_fbrk.editing_row = -1;
     s_fbrk.root = parent;
     s_fbrk.on_exit = on_exit;
 
-    (void)zvp_ui_make_m1_subhead(parent,
-                                 ZVP_TR("胶片包围配置", "Film Bracket Config", "Cấu hình bao phim", "フィルムブラケット設定", "ตั้งค่าคร่อมฟิล์ม", "Bracket Film", "膠片包圍配置"),
-                                 on_fbrk_back_clicked, NULL,
-                                 &s_fbrk.btn_back, &s_fbrk.lbl_head_info);
+    (void)zvp_ui_v2_subhead_create(
+        parent,
+        ZVP_TR("胶片包围", "Film Bracket", "Bao phim", "フィルムブラケット", "ถ่ายคร่อมฟิล์ม", "Bracket Film", "膠片包圍"),
+        on_fbrk_back_clicked, NULL, &s_fbrk.btn_back, NULL);
 
-    /* 顶部状态/提示条 (16, 66, 608x34) */
-    lv_obj_t *st_bar = lv_obj_create(parent);
-    lv_obj_set_pos(st_bar, 16, 66);
-    lv_obj_set_size(st_bar, 608, 34);
-    lv_obj_set_style_bg_color(st_bar, ZVP_COLOR_M1_CARD, 0);
-    lv_obj_set_style_bg_opa(st_bar, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(st_bar, 1, 0);
-    lv_obj_set_style_border_color(st_bar, ZVP_COLOR_M1_BORDER, 0);
-    lv_obj_set_style_radius(st_bar, 4, 0);
-    lv_obj_set_style_pad_all(st_bar, 0, 0);
-    lv_obj_clear_flag(st_bar, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    s_fbrk.lbl_status = zvp_ui_make_label(st_bar, "", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    lv_obj_set_pos(s_fbrk.lbl_status, 12, 7);
-    lv_obj_set_width(s_fbrk.lbl_status, 584);
-    lv_label_set_long_mode(s_fbrk.lbl_status, LV_LABEL_LONG_CLIP);
+    lv_obj_t *list = zvp_ui_v2_list_create(parent, 0, 45, 640, 304, 6, false);
 
-    lv_obj_t *list = lv_obj_create(parent);
-    lv_obj_set_pos(list, 16, 106);
-    lv_obj_set_size(list, 608, 314);
-    lv_obj_set_style_bg_opa(list, 0, 0);
-    lv_obj_set_style_border_width(list, 0, 0);
-    lv_obj_set_style_pad_all(list, 0, 0);
-    lv_obj_set_style_pad_row(list, 7, 0);
-    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
-    zvp_ui_style_scrollbar_3px(list);
-    lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+    zvp_ui_v2_make_subrow(
+        list,
+        ZVP_TR("武装胶片包围", "Arm Film Bracket", "Bật Film Bracket", "フィルムブラケット待機", "เปิดพร้อมถ่ายคร่อมฟิล์ม", "Siagakan Bracket Film", "武裝膠片包圍"),
+        ZVP_TR("按物理快门拍 A 后自动连拍 B / C 滤镜", "Shoot A, then auto shoot slots B / C", "Chụp A, tự động chụp tiếp B / C", "A撮影後 B / C を連続自動撮影", "ถ่าย A แล้วถ่ายช่อง B / C อัตโนมัติ", "Potret A lalu otomatis slot B / C", "拍 A 後自動連拍 B / C 濾鏡"),
+        ZVP_UI_SUBROW_SWITCH, false, on_fbrk_sub_press, NULL, (void *)(uintptr_t)0u, &s_fbrk.rows[0]);
 
-    static const char *const k_titles[ZVP_FBRK_SUB_ROW_COUNT] = {
+    zvp_ui_v2_make_subrow(
+        list,
         ZVP_TR("槽位 A (首张)", "Slot A (1st)", "Khe A (ảnh 1)", "スロット A (1枚目)", "ช่อง A (ใบที่ 1)", "Slot A (Ke-1)", "槽位 A (首張)"),
-        ZVP_TR("槽位 B (第 2 张)", "Slot B (2nd)", "Khe B (ảnh 2)", "スロット B (2枚目)", "ช่อง B (ใบที่ 2)", "Slot B (Ke-2)", "槽位 B (第 2 張)"),
-        ZVP_TR("槽位 C (第 3 张)", "Slot C (3rd)", "Khe C (ảnh 3)", "スロット C (3枚目)", "ช่อง C (ใบที่ 3)", "Slot C (Ke-3)", "槽位 C (第 3 張)"),
-        ZVP_TR("载入收藏前 3 款", "Load Top 3 Favorites", "Lấy 3 yêu thích", "お気に入り上位3件を読込", "โหลดรายการโปรด 3 อันดับ", "Muat 3 Favorit Teratas", "載入收藏前 3 款"),
-        ZVP_TR("武装开关", "Arm / Disarm", "Bật / Tắt", "待機スイッチ", "เปิด / ปิดใช้งาน", "Siaga / Batal", "武裝開關"),
-    };
+        NULL, ZVP_UI_SUBROW_CYCLE, false, NULL, on_fbrk_sub_cycle, (void *)(uintptr_t)1u, &s_fbrk.rows[1]);
 
-    for (uint32_t i = 0u; i < ZVP_FBRK_SUB_ROW_COUNT; ++i) {
-        zvp_ui_make_m1_pm_row(list, k_titles[i],
-                              on_fbrk_minus_clicked, on_fbrk_plus_clicked,
-                              (void *)(uintptr_t)i, &s_fbrk.rows[i]);
-        if (i <= 2u) {
-            /* 槽位行：加宽数值区以容纳滤镜名称 */
-            lv_obj_set_pos(s_fbrk.rows[i].lbl_val, 200, 14);
-            lv_obj_set_width(s_fbrk.rows[i].lbl_val, 244);
-            lv_obj_add_event_cb(s_fbrk.rows[i].row, on_fbrk_row_clicked,
-                                LV_EVENT_CLICKED, (void *)(uintptr_t)i);
-        } else {
-            /* 动作行：隐藏加减按钮，整行单点即时生效 */
-            lv_obj_add_flag(s_fbrk.rows[i].btn_minus, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(s_fbrk.rows[i].btn_plus, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_pos(s_fbrk.rows[i].lbl_val, 230, 14);
-            lv_obj_set_width(s_fbrk.rows[i].lbl_val, 352);
-            lv_obj_add_event_cb(s_fbrk.rows[i].row, on_fbrk_row_clicked,
-                                LV_EVENT_CLICKED, (void *)(uintptr_t)i);
-        }
+    zvp_ui_v2_make_subrow(
+        list,
+        ZVP_TR("槽位 B (第 2 张)", "Slot B (2nd)", "Khe B (ảnh 2)", "スロット B (2枚目)", "ช่อง B (ใบที่ 2)", "Slot B (Ke-2)", "槽位 B (第 2 張)"),
+        NULL, ZVP_UI_SUBROW_CYCLE, false, NULL, on_fbrk_sub_cycle, (void *)(uintptr_t)2u, &s_fbrk.rows[2]);
+
+    zvp_ui_v2_make_subrow(
+        list,
+        ZVP_TR("槽位 C (第 3 张)", "Slot C (3rd)", "Khe C (ảnh 3)", "スロット C (3枚目)", "ช่อง C (ใบที่ 3)", "Slot C (Ke-3)", "槽位 C (第 3 張)"),
+        NULL, ZVP_UI_SUBROW_CYCLE, false, NULL, on_fbrk_sub_cycle, (void *)(uintptr_t)3u, &s_fbrk.rows[3]);
+
+    zvp_ui_v2_make_subrow(
+        list,
+        ZVP_TR("载入收藏前 3 款", "Load Top 3 Favorites", "Lấy 3 yêu thích", "お気に入り上位3件を読込", "โหลดรายการโปรด 3 อันดับ", "Muat 3 Favorit Teratas", "載入收藏前 3 款"),
+        NULL, ZVP_UI_SUBROW_ACTION, false, on_fbrk_sub_press, NULL, (void *)(uintptr_t)4u, &s_fbrk.rows[4]);
+
+    for (int i = 0; i < 5; ++i) {
+        s_fbrk.rows[i].on_locked = on_fbrk_sub_locked;
     }
+
+    s_fbrk.status_box = zvp_ui_v2_make_sub_status(parent, &s_fbrk.status_lbl);
 }
 
 void zvp_ui_fbrk_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
@@ -300,98 +275,75 @@ void zvp_ui_fbrk_subpage_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt)
     const zvp_fbrk_ctx_t *fb = &rt->fbrk;
     bool active = zvp_fbrk_is_active(fb);
     bool fb_running = false;
+    bool dexp_on = false;
 #if ZVP_FEAT_FOCUS_BRACKET
     fb_running = zvp_fb_is_running(&rt->fb);
 #endif
+#if ZVP_FEAT_DOUBLE_EXP
+    dexp_on = zvp_dexp_is_active(&rt->dexp);
+#endif
+    bool lock_arm = !active && (fb_running || dexp_on);
 
-    if (s_fbrk.lbl_head_info) {
-        char hb[64];
-        if (active) {
-            uint8_t total = fb->shots_total ? fb->shots_total : 2u;
-            snprintf(hb, sizeof(hb), ZVP_TR("武装中 %u/%u", "Armed %u/%u", "Đã bật %u/%u", "待機中 %u/%u", "พร้อม %u/%u", "Siaga %u/%u", "武裝中 %u/%u"),
-                     (unsigned)fb->progress, (unsigned)total);
-        } else {
-            snprintf(hb, sizeof(hb), ZVP_TR("%u 张", "%u-shot", "%u tấm", "%u 枚", "%u ภาพ", "%u foto", "%u 張"),
-                     (fb->cfg.slot_c >= 0) ? 3u : 2u);
-        }
-        zvp_ui_set_label_if_changed(s_fbrk.lbl_head_info, hb);
-    }
+    zvp_ui_v2_subrow_set(&s_fbrk.rows[0], active, lock_arm, NULL, ZVP_UI_TONE_GREEN,
+                         (!active && dexp_on) ? ZVP_TR("已锁定: 双重曝光启用中", "Locked: Double Exposure active", "Khoa: Double Exposure dang bat", "ロック中: 多重露光有効", "ล็อก: ภาพซ้อนทำงานอยู่", "Terkunci: Eksposur Ganda aktif", "已鎖定: 雙重曝光啟用中")
+                         : (!active && fb_running) ? ZVP_TR("已锁定: 对焦包围运行中", "Locked: Focus Bracket running", "Khoa: Focus Bracket dang chay", "ロック中: フォーカスブラケット中", "ล็อก: คร่อมโฟกัสกำลังทำงาน", "Terkunci: Bracket Fokus berjalan", "已鎖定: 對焦包圍執行中")
+                         : NULL);
 
-    if (s_fbrk.lbl_status) {
+    char vbuf[80];
+    fbrk_format_slot(rt, (int)fb->cfg.slot_a, vbuf, sizeof(vbuf));
+    zvp_ui_v2_subrow_set(&s_fbrk.rows[1], false, active, vbuf, ZVP_UI_TONE_AMBER, NULL);
+
+    fbrk_format_slot(rt, (int)fb->cfg.slot_b, vbuf, sizeof(vbuf));
+    zvp_ui_v2_subrow_set(&s_fbrk.rows[2], false, active, vbuf, ZVP_UI_TONE_AMBER, NULL);
+
+    fbrk_format_slot(rt, (int)fb->cfg.slot_c, vbuf, sizeof(vbuf));
+    zvp_ui_v2_subrow_set(&s_fbrk.rows[3], false, active, vbuf,
+                         (fb->cfg.slot_c < 0) ? ZVP_UI_TONE_NEUTRAL : ZVP_UI_TONE_AMBER, NULL);
+
+    zvp_ui_v2_subrow_set(&s_fbrk.rows[4], false, active,
+                         ZVP_TR("填充", "Fill", "Điền", "読込", "เติม", "Isi", "填充"),
+                         ZVP_UI_TONE_GREEN, NULL);
+
+    if (s_fbrk.status_box && s_fbrk.status_lbl) {
         char sb[160];
-        lv_color_t col = ZVP_COLOR_TEXT_SUB;
-        if (fb_running) {
+        zvp_ui_tone_t tone = ZVP_UI_TONE_NEUTRAL;
+        if (fb_running || dexp_on) {
             snprintf(sb, sizeof(sb), "%s",
-                     ZVP_TR("对焦包围正在运行，胶片包围已锁定（互斥）",
-                            "Focus bracketing running; film bracket locked",
-                            "Focus bracketing đang chạy, bao phim bị khóa",
-                            "フォーカスブラケット動作中のためロック",
-                            "ล็อกคร่อมฟิล์มระหว่างถ่ายคร่อมโฟกัส", "Bracket fokus aktif; bracket film terkunci", "對焦包圍正在執行，膠片包圍已鎖定（互斥）"));
-            col = ZVP_COLOR_FOCUS_AMBER;
+                     dexp_on ? ZVP_TR("双重曝光开启中，胶片包围已锁定", "Double Exposure active; Film Bracket locked", "Double Exposure dang bat", "多重露光有効中はロック", "ล็อกระหว่างเปิดภาพซ้อน", "Eksposur Ganda aktif; terkunci", "雙重曝光開啟中，已鎖定")
+                             : ZVP_TR("对焦包围运行中，胶片包围已锁定", "Focus Bracket running; Film Bracket locked", "Focus Bracket dang chay", "フォーカスブラケット中はロック", "ล็อกระหว่างถ่ายคร่อมโฟกัส", "Bracket Fokus berjalan; terkunci", "對焦包圍執行中，已鎖定"));
+            tone = ZVP_UI_TONE_AMBER;
         } else if (active) {
-            snprintf(sb, sizeof(sb), "%s",
-                     ZVP_TR("已武装：按物理快门拍下 A，随后自动补拍 B/C",
-                            "Armed: press physical shutter for A, B/C auto-follow",
-                            "Đã bật: bấm màn trập vật lý cho A, tự chụp B/C",
-                            "待機中: シャッターでA撮影後、B/C自動連写",
-                            "พร้อม: กดชัตเตอร์ถ่าย A แล้วถ่าย B/C อัตโนมัติ", "Siaga: tekan rana fisik untuk A, B/C otomatis", "已武裝：按物理快門拍下 A，隨後自動補拍 B/C"));
-            col = ZVP_COLOR_EDIT_GREEN;
-        } else if (fb->last_err == ZVP_FBRK_ERR_FB_RUNNING) {
-            snprintf(sb, sizeof(sb), "%s",
-                     ZVP_TR("对焦包围运行中，无法开启胶片包围",
-                            "Focus bracket running, cannot arm",
-                            "Focus bracket đang chạy, không thể bật",
-                            "フォーカスブラケット中は開始不可",
-                            "ถ่ายคร่อมโฟกัสอยู่ เปิดไม่ได้", "Bracket fokus aktif, bracket film terkunci", "對焦包圍執行中，無法開啟膠片包圍"));
-            col = ZVP_COLOR_FOCUS_AMBER;
-        } else if (fb->last_err == ZVP_FBRK_ERR_IN_PLAYBACK ||
-                   fb->last_err == ZVP_FBRK_ERR_RECORDING) {
+            uint8_t total = fb->shots_total ? fb->shots_total : 2u;
+            snprintf(sb, sizeof(sb),
+                     ZVP_TR("已武装 %u/%u · 按物理快门拍 A 后自动补拍 B/C",
+                            "Armed %u/%u · Press physical shutter for A, B/C auto",
+                            "Bat %u/%u · Bam chup A, tu chup B/C",
+                            "待機中 %u/%u · シャッターでA撮影後B/C連写",
+                            "พร้อม %u/%u · กดชัตเตอร์ถ่าย A แล้วถ่าย B/C อัตโนมัติ",
+                            "Siaga %u/%u · Tekan rana untuk A, B/C otomatis",
+                            "已武裝 %u/%u · 按快門拍 A 後自動補拍 B/C"),
+                     (unsigned)fb->progress, (unsigned)total);
+            tone = ZVP_UI_TONE_GREEN;
+        } else if (fb->last_err == ZVP_FBRK_ERR_IN_PLAYBACK || fb->last_err == ZVP_FBRK_ERR_RECORDING) {
             snprintf(sb, sizeof(sb), "%s",
                      ZVP_TR("当前处于回放/录像状态，无法开启",
                             "Playback/recording active, cannot arm",
                             "Đang phát lại/quay, không thể bật",
                             "再生/録画中は開始できません",
                             "ไม่สามารถเปิดขณะดูภาพหรืออัดวิดีโอ", "Mode putar/rekam aktif, tidak bisa siaga", "當前處於重播/錄影狀態，無法開啟"));
-            col = ZVP_COLOR_FOCUS_AMBER;
+            tone = ZVP_UI_TONE_AMBER;
         } else {
-            snprintf(sb, sizeof(sb), "%s",
-                     ZVP_TR("选择 A/B/C 滤镜槽位，点击「立即启动」后按物理快门",
-                            "Pick slots A/B/C, tap Start, then press physical shutter",
-                            "Chọn khe A/B/C, bấm Bắt đầu rồi bấm màn trập vật lý",
-                            "A/B/Cを選び「開始」後にシャッターを押す",
-                            "เลือกช่อง A/B/C กดเริ่ม แล้วกดชัตเตอร์", "Pilih slot A/B/C, ketuk Mulai, lalu tekan rana", "選擇 A/B/C 濾鏡槽位，點選「立即啟動」後按物理快門"));
+            snprintf(sb, sizeof(sb),
+                     ZVP_TR("%u 张模式 · 选择 A/B/C 槽位后开启上方武装开关",
+                            "%u-shot · Set A/B/C slots then enable Arm switch",
+                            "%u tấm · Chọn khe A/B/C rồi bật công tắc",
+                            "%u枚 · A/B/C選択後に上のスイッチで開始",
+                            "%u ภาพ · เลือกช่อง A/B/C แล้วเปิดสวิตช์",
+                            "%u foto · Atur slot A/B/C lalu aktifkan sakelar",
+                            "%u 張模式 · 選擇 A/B/C 後開啟上方武裝開關"),
+                     (fb->cfg.slot_c >= 0) ? 3u : 2u);
         }
-        zvp_ui_set_label_if_changed(s_fbrk.lbl_status, sb);
-        lv_obj_set_style_text_color(s_fbrk.lbl_status, col, 0);
-    }
-
-    char vbuf[80];
-    fbrk_format_slot(rt, (int)fb->cfg.slot_a, vbuf, sizeof(vbuf));
-    zvp_ui_set_label_if_changed(s_fbrk.rows[0].lbl_val, vbuf);
-    lv_obj_set_style_text_color(s_fbrk.rows[0].lbl_val, ZVP_COLOR_FOCUS_AMBER, 0);
-
-    fbrk_format_slot(rt, (int)fb->cfg.slot_b, vbuf, sizeof(vbuf));
-    zvp_ui_set_label_if_changed(s_fbrk.rows[1].lbl_val, vbuf);
-    lv_obj_set_style_text_color(s_fbrk.rows[1].lbl_val, ZVP_COLOR_FOCUS_AMBER, 0);
-
-    fbrk_format_slot(rt, (int)fb->cfg.slot_c, vbuf, sizeof(vbuf));
-    zvp_ui_set_label_if_changed(s_fbrk.rows[2].lbl_val, vbuf);
-    lv_obj_set_style_text_color(s_fbrk.rows[2].lbl_val,
-                                (fb->cfg.slot_c < 0) ? ZVP_COLOR_TEXT_SUB : ZVP_COLOR_FOCUS_AMBER, 0);
-
-    zvp_ui_set_label_if_changed(s_fbrk.rows[3].lbl_val,
-                                ZVP_TR("一键填充 >", "Fill >", "Điền >", "一括読込 >", "เติมเลย >", "Isi Cepat >", "一鍵填充 >"));
-    lv_obj_set_style_text_color(s_fbrk.rows[3].lbl_val, ZVP_COLOR_EDIT_GREEN, 0);
-
-    if (active) {
-        zvp_ui_set_label_if_changed(s_fbrk.rows[4].lbl_val,
-                                    ZVP_TR("退出武装 >", "Disarm >", "Tắt >", "待機解除 >", "ปิดใช้งาน >", "Batal >", "退出武裝 >"));
-        lv_obj_set_style_text_color(s_fbrk.rows[4].lbl_val, ZVP_COLOR_DANGER_RED, 0);
-    } else {
-        zvp_ui_set_label_if_changed(s_fbrk.rows[4].lbl_val,
-                                    ZVP_TR("立即启动 >", "Start >", "Bắt đầu >", "開始 >", "เริ่ม >", "Mulai >", "立即啟動 >"));
-        lv_obj_set_style_text_color(s_fbrk.rows[4].lbl_val,
-                                    fb_running ? ZVP_COLOR_TEXT_DIS : ZVP_COLOR_EDIT_GREEN, 0);
+        zvp_ui_v2_set_sub_status(s_fbrk.status_box, s_fbrk.status_lbl, sb, tone);
     }
 }
 
@@ -402,76 +354,10 @@ lv_obj_t *zvp_ui_fbrk_subpage_initial_focus(void)
 
 bool zvp_ui_fbrk_subpage_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask)
 {
-    if (!ui || !rt || !s_fbrk.rows[0].row) return false;
-
-    if (s_fbrk.editing_row >= 0 && s_fbrk.editing_row < 3) {
-        int r = s_fbrk.editing_row;
-        if (act_mask & (ZVP_ACT_NAV_LEFT | ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_PREV)) {
-            fbrk_apply_slot_step(rt, (uint32_t)r, -1, "key_edit");
-            return true;
-        }
-        if (act_mask & (ZVP_ACT_NAV_RIGHT | ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_NEXT)) {
-            fbrk_apply_slot_step(rt, (uint32_t)r, 1, "key_edit");
-            return true;
-        }
-        if (act_mask & ZVP_ACT_NAV_ENTER) {
-            zvp_ui_set_row_editing(s_fbrk.rows[r].row, false);
-            s_fbrk.editing_row = -1;
-            return true;
-        }
-        return true;
-    }
-
-    lv_obj_t *cur = ui->focused_obj;
-    if (cur == s_fbrk.btn_back) {
-        if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_LEFT)) {
-            if (s_fbrk.on_exit) s_fbrk.on_exit(ui);
-            return true;
-        }
-        if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT | ZVP_ACT_NAV_RIGHT)) {
-            zvp_ui_set_focus_obj(ui, s_fbrk.rows[0].row);
-            return true;
-        }
-        return true;
-    }
-
-    int cur_idx = 0;
-    for (int i = 0; i < ZVP_FBRK_SUB_ROW_COUNT; ++i) {
-        if (cur == s_fbrk.rows[i].row) {
-            cur_idx = i;
-            break;
-        }
-    }
-
-    if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) {
-        if (cur_idx == 0) zvp_ui_set_focus_obj(ui, s_fbrk.btn_back);
-        else zvp_ui_set_focus_obj(ui, s_fbrk.rows[cur_idx - 1].row);
-        return true;
-    }
-    if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
-        if (cur_idx + 1 < ZVP_FBRK_SUB_ROW_COUNT) {
-            zvp_ui_set_focus_obj(ui, s_fbrk.rows[cur_idx + 1].row);
-        }
-        return true;
-    }
-    if (act_mask & ZVP_ACT_NAV_LEFT) {
-        if (s_fbrk.on_exit) s_fbrk.on_exit(ui);
-        return true;
-    }
-    if (act_mask & (ZVP_ACT_NAV_ENTER | ZVP_ACT_NAV_RIGHT)) {
-        if (cur_idx <= 2) {
-            if (act_mask & ZVP_ACT_NAV_ENTER) {
-                s_fbrk.editing_row = cur_idx;
-                zvp_ui_set_row_editing(s_fbrk.rows[cur_idx].row, true);
-            } else {
-                fbrk_apply_slot_step(rt, (uint32_t)cur_idx, 1, "key");
-            }
-        } else {
-            fbrk_row_action(rt, (uint32_t)cur_idx, "key");
-        }
-        return true;
-    }
-    return false;
+    (void)rt;
+    if (!ui || !s_fbrk.rows[0].row) return false;
+    return zvp_ui_v2_sub_on_key(ui, s_fbrk.btn_back, s_fbrk.rows, ZVP_FBRK_SUB_ROW_COUNT,
+                                act_mask, s_fbrk.on_exit);
 }
 
 /* ============================================================================
@@ -603,10 +489,6 @@ void zvp_ui_fbrk_format_summary(const zvp_runtime_t *rt, char *buf, size_t cap, 
 
 void zvp_ui_fbrk_reset_state(void)
 {
-    s_fbrk.editing_row = -1;
-    for (int i = 0; i < ZVP_FBRK_SUB_ROW_COUNT; ++i) {
-        zvp_ui_set_row_editing(s_fbrk.rows[i].row, false);
-    }
 }
 
 #endif /* ZVP_FEAT_FILM_BRACKET */

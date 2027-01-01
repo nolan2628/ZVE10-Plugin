@@ -261,6 +261,25 @@ int main(void)
     CHECK(zvp_ract_stock_supported(ZVP_RSF_ISO), "ISO supported");
     CHECK(!zvp_ract_stock_supported(ZVP_RSF_METERING), "metering unsupported (no keycode)");
 
+    /* --- 假色开关插件动作 (ZVP_RPF_FALSE_COLOR) --- */
+    {
+        zvp_key_remap_cfg_t fcfg;
+        zvp_remap_result_t r;
+        zvp_key_remap_reset(&fcfg);
+        fcfg.keys[ZVP_RK_C1].long_act = zvp_ract_plugin(ZVP_RPF_FALSE_COLOR);
+        zvp_key_remap_set_combo_act(&fcfg, ZVP_COMBO_FN_W, zvp_ract_plugin(ZVP_RPF_FALSE_COLOR));
+        zvp_key_remap_set_combos_enabled(&fcfg, true);
+
+        CHECK(zvp_key_remap_combo_evaluate_cfg(&fcfg, zvp_ract_plugin(ZVP_RPF_FALSE_COLOR), &r),
+              "combo false color evaluates");
+        CHECK(r.toggle_false_color && r.act_mask == 0u, "combo false color sets toggle flag");
+
+        zvp_key_remap_state_t fst; memset(&fst, 0, sizeof(fst));
+        CHECK(zvp_key_remap_process(&fst, &fcfg, ZVP_RK_C1, true, 100, 500, false, &r), "C1 press taken");
+        CHECK(zvp_key_remap_process(&fst, &fcfg, ZVP_RK_C1, true, 700, 500, false, &r), "C1 long hold");
+        CHECK(r.toggle_false_color && r.consumed, "C1 long triggers false color toggle");
+    }
+
     if (g_fail == 0) printf("ALL KEY_REMAP TESTS PASSED\n");
     else printf("%d TEST(S) FAILED\n", g_fail);
     return g_fail ? 1 : 0;

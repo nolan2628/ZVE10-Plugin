@@ -686,7 +686,7 @@ void zvp_ui_pose_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
 
     s_pose.sub_win = lv_obj_create(page);
     lv_obj_set_pos(s_pose.sub_win, 0, 0);
-    lv_obj_set_size(s_pose.sub_win, ZVP_SCREEN_WIDTH, 372);
+    lv_obj_set_size(s_pose.sub_win, ZVP_SCREEN_WIDTH, 397);
     lv_obj_set_style_bg_color(s_pose.sub_win, ZVP_COLOR_M1_CANVAS, 0);
     lv_obj_set_style_bg_opa(s_pose.sub_win, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_pose.sub_win, 0, 0);
@@ -695,10 +695,27 @@ void zvp_ui_pose_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
     lv_obj_clear_flag(s_pose.sub_win, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_pose.sub_win, LV_OBJ_FLAG_HIDDEN);
 
-    /* 顶栏 (0, 0, 640x50)：[< 返回] | 标题 | [开关] | [开始拍摄] */
-    s_pose.btn_back = lv_button_create(s_pose.sub_win);
+    lv_obj_t *pose_hdr = lv_obj_create(s_pose.sub_win);
+    lv_obj_set_pos(pose_hdr, 0, 0);
+    lv_obj_set_size(pose_hdr, 640, 45);
+    lv_obj_set_style_bg_color(pose_hdr, ZVP_COLOR_BG_BLACK, 0);
+    lv_obj_set_style_bg_opa(pose_hdr, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(pose_hdr, 0, 0);
+    lv_obj_set_style_radius(pose_hdr, 0, 0);
+    lv_obj_set_style_pad_all(pose_hdr, 0, 0);
+    lv_obj_clear_flag(pose_hdr, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *pose_sep = lv_obj_create(pose_hdr);
+    lv_obj_set_pos(pose_sep, 0, 44);
+    lv_obj_set_size(pose_sep, 640, 1);
+    lv_obj_set_style_bg_color(pose_sep, ZVP_COLOR_M1_DIVIDER, 0);
+    lv_obj_set_style_bg_opa(pose_sep, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(pose_sep, 0, 0);
+    lv_obj_clear_flag(pose_sep, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    s_pose.btn_back = lv_button_create(pose_hdr);
     lv_obj_set_pos(s_pose.btn_back, 16, 5);
-    lv_obj_set_size(s_pose.btn_back, 92, 40);
+    lv_obj_set_size(s_pose.btn_back, 88, 34);
     zvp_ui_style_m1_mini_btn(s_pose.btn_back, ZVP_UI_TONE_NEUTRAL);
     lv_obj_add_event_cb(s_pose.btn_back, on_sub_back_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_t *lbl_bk = zvp_ui_make_label(s_pose.btn_back,
@@ -706,16 +723,16 @@ void zvp_ui_pose_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
                                          &zvp_font_zh18, ZVP_COLOR_WHITE);
     lv_obj_center(lbl_bk);
 
-    lv_obj_t *lbl_title = zvp_ui_make_label(s_pose.sub_win,
+    lv_obj_t *lbl_title = zvp_ui_make_label(pose_hdr,
                                             ZVP_TR("人像姿势引导", "Pose Guide", "Dáng mẫu", "ポーズガイド", "ไกด์ท่าโพส", "Panduan Pose", "人像姿勢引導"),
-                                            &zvp_font_zh20, ZVP_COLOR_WHITE);
-    lv_obj_set_pos(lbl_title, 118, 12);
-    lv_obj_set_width(lbl_title, 280);
+                                            &zvp_font_zh20, ZVP_COLOR_FOCUS_AMBER);
+    lv_obj_set_pos(lbl_title, 114, 11);
+    lv_obj_set_width(lbl_title, 286);
     lv_label_set_long_mode(lbl_title, LV_LABEL_LONG_CLIP);
 
-    s_pose.btn_toggle = lv_button_create(s_pose.sub_win);
-    lv_obj_set_pos(s_pose.btn_toggle, 406, 5);
-    lv_obj_set_size(s_pose.btn_toggle, 98, 40);
+    s_pose.btn_toggle = lv_button_create(pose_hdr);
+    lv_obj_set_pos(s_pose.btn_toggle, 408, 5);
+    lv_obj_set_size(s_pose.btn_toggle, 98, 34);
     zvp_ui_style_m1_mini_btn(s_pose.btn_toggle, ZVP_UI_TONE_NEUTRAL);
     lv_obj_add_event_cb(s_pose.btn_toggle, on_sub_toggle_clicked, LV_EVENT_CLICKED, NULL);
     s_pose.lbl_toggle = zvp_ui_make_label(s_pose.btn_toggle,
@@ -723,17 +740,15 @@ void zvp_ui_pose_subpage_build(zvp_ui_t *ui, lv_obj_t *page,
                                           &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
     lv_obj_center(s_pose.lbl_toggle);
 
-    s_pose.btn_shoot = lv_button_create(s_pose.sub_win);
-    lv_obj_set_pos(s_pose.btn_shoot, 512, 5);
-    lv_obj_set_size(s_pose.btn_shoot, 112, 40);
+    s_pose.btn_shoot = lv_button_create(pose_hdr);
+    lv_obj_set_pos(s_pose.btn_shoot, 514, 5);
+    lv_obj_set_size(s_pose.btn_shoot, 110, 34);
     zvp_ui_style_m1_mini_btn(s_pose.btn_shoot, ZVP_UI_TONE_AMBER);
     lv_obj_add_event_cb(s_pose.btn_shoot, on_sub_shoot_clicked, LV_EVENT_CLICKED, NULL);
     s_pose.lbl_shoot = zvp_ui_make_label(s_pose.btn_shoot,
                                          ZVP_TR("开始拍摄", "Start", "Chụp ngay", "撮影開始", "เริ่มถ่าย", "Mulai", "開始拍攝"),
                                          &zvp_font_zh18, ZVP_COLOR_FOCUS_AMBER);
     lv_obj_center(s_pose.lbl_shoot);
-
-    (void)zvp_ui_make_divider(s_pose.sub_win, 16, 49, 608, 1, ZVP_UI_OPA_B1_DIVIDER);
 
     /* 左栏 7 项设置行 (x=16, w=224, y=56..360, h=40, gap=4) */
     const char *k_opt_names[ZVP_POSE_OPT_ROWS] = {

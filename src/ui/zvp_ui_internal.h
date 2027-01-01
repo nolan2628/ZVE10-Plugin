@@ -23,6 +23,7 @@ extern "C" {
 /* ============================================================================
  * 已编译外置粗体字库与图标集（禁止新增超出字库字符集的不常见符号）
  * ========================================================================== */
+extern const lv_font_t zvp_font_zh12;
 extern const lv_font_t zvp_font_zh18;
 extern const lv_font_t zvp_font_zh20;
 extern const lv_font_t zvp_font_zh24;
@@ -187,6 +188,125 @@ void zvp_ui_set_focus_obj(zvp_ui_t *ui, lv_obj_t *target);
 void zvp_ui_format_safety_frac(uint32_t numer, uint32_t denom, char *buf, size_t cap);
 
 /* ============================================================================
+ * V2 统一全屏列表 / 开关 / 子菜单组件 (Display · Imaging · Tools · Control · System)
+ * ========================================================================== */
+#define ZVP_COLOR_LOCKED_BG     lv_color_hex(0x111111)
+#define ZVP_COLOR_LOCKED_BORDER lv_color_hex(0x333333)
+#define ZVP_COLOR_LOCKED_TEXT   lv_color_hex(0x666666)
+#define ZVP_COLOR_M1_ROW_IDLE   lv_color_hex(0x222222)
+#define ZVP_COLOR_M1_SWITCH_OFF lv_color_hex(0x333333)
+#define ZVP_COLOR_M1_KNOB_OFF   lv_color_hex(0xBBBBBB)
+
+typedef struct zvp_ui_v2_row {
+    lv_obj_t *row;
+    lv_obj_t *lbl_title;
+    lv_obj_t *lbl_sub;
+    lv_obj_t *sw_bg;
+    lv_obj_t *sw_knob;
+    lv_obj_t *pill;
+    lv_obj_t *lbl_pill;
+    lv_obj_t *lbl_chev;
+    bool      has_switch;
+    bool      has_pill;
+    bool      has_chevron;
+    bool      locked;
+    bool      active;
+    void    (*on_press)(void *ud);
+    void    (*on_side)(int delta, void *ud);
+    void    (*on_locked)(void *ud);
+    void     *ud;
+} zvp_ui_v2_row_t;
+
+typedef enum {
+    ZVP_UI_SUBROW_SWITCH = 0,
+    ZVP_UI_SUBROW_CYCLE,
+    ZVP_UI_SUBROW_ACTION,
+    ZVP_UI_SUBROW_PILL
+} zvp_ui_subrow_kind_t;
+
+typedef struct zvp_ui_v2_subrow {
+    lv_obj_t             *row;
+    lv_obj_t             *lbl_title;
+    lv_obj_t             *lbl_sub;
+    lv_obj_t             *sw_bg;
+    lv_obj_t             *sw_knob;
+    lv_obj_t             *btn_prev;
+    lv_obj_t             *lbl_prev;
+    lv_obj_t             *lbl_val;
+    lv_obj_t             *btn_next;
+    lv_obj_t             *lbl_next;
+    lv_obj_t             *pill;
+    lv_obj_t             *lbl_pill;
+    zvp_ui_subrow_kind_t  kind;
+    bool                  locked;
+    bool                  active;
+    void                (*on_press)(void *ud);
+    void                (*on_cycle)(int delta, void *ud);
+    void                (*on_locked)(void *ud);
+    void                 *ud;
+} zvp_ui_v2_subrow_t;
+
+lv_obj_t *zvp_ui_v2_list_create(lv_obj_t *parent, int32_t x, int32_t y,
+                                  int32_t w, int32_t h, int32_t row_gap,
+                                  bool has_scroll);
+void zvp_ui_v2_make_row(lv_obj_t *list, const char *title, const char *sub,
+                        bool has_switch, bool has_pill, bool has_chevron,
+                        bool has_scroll,
+                        void (*on_press)(void *ud),
+                        void (*on_side)(int delta, void *ud),
+                        void *ud, zvp_ui_v2_row_t *out);
+void zvp_ui_v2_row_set(zvp_ui_v2_row_t *r, bool active, bool locked,
+                       const char *pill_txt, zvp_ui_tone_t tone,
+                       const char *sub_txt);
+bool zvp_ui_v2_list_on_key(zvp_ui_t *ui, zvp_ui_v2_row_t *rows, int count,
+                           uint32_t act_mask);
+
+lv_obj_t *zvp_ui_v2_subhead_create(lv_obj_t *parent, const char *title,
+                                   lv_event_cb_t on_back, void *ud,
+                                   lv_obj_t **out_back_btn,
+                                   lv_obj_t **out_title_lbl);
+void zvp_ui_v2_make_subrow(lv_obj_t *list, const char *title, const char *sub,
+                           zvp_ui_subrow_kind_t kind, bool has_scroll,
+                           void (*on_press)(void *ud),
+                           void (*on_cycle)(int delta, void *ud),
+                           void *ud, zvp_ui_v2_subrow_t *out);
+void zvp_ui_v2_subrow_set(zvp_ui_v2_subrow_t *r, bool active, bool locked,
+                          const char *val_txt, zvp_ui_tone_t tone,
+                          const char *sub_txt);
+bool zvp_ui_v2_sub_on_key(zvp_ui_t *ui, lv_obj_t *btn_back,
+                          zvp_ui_v2_subrow_t *rows, int count,
+                          uint32_t act_mask, void (*on_exit_fn)(zvp_ui_t *));
+
+lv_obj_t *zvp_ui_v2_make_sub_status(lv_obj_t *parent, lv_obj_t **out_lbl);
+void      zvp_ui_v2_set_sub_status(lv_obj_t *box, lv_obj_t *lbl,
+                                   const char *txt, zvp_ui_tone_t tone);
+void      zvp_ui_v2_style_grid_btn(lv_obj_t *btn, lv_obj_t *lbl,
+                                   bool active, bool locked);
+bool      zvp_ui_v2_grid_on_key(zvp_ui_t *ui, lv_obj_t *btn_back,
+                                lv_obj_t **btns, int count, int cols,
+                                uint32_t act_mask, void (*on_exit_fn)(zvp_ui_t *));
+
+typedef struct zvp_ui_v2_lock_desc {
+    const char *title;
+    const char *why;
+    const char *guide_hdr;
+    const char *guide1;
+    const char *guide2;
+    const char *note_red;
+    const char *action_lbl;
+    void      (*on_action)(void *ud);
+    void       *ud;
+} zvp_ui_v2_lock_desc_t;
+
+void zvp_ui_v2_show_lock_popup(zvp_ui_t *ui, const zvp_ui_v2_lock_desc_t *desc);
+void zvp_ui_v2_show_simple_lock(zvp_ui_t *ui, const char *title, const char *why,
+                                const char *guide1, const char *guide2,
+                                const char *note_red);
+void zvp_ui_v2_hide_lock_popup(zvp_ui_t *ui);
+bool zvp_ui_v2_lock_popup_is_open(void);
+bool zvp_ui_v2_lock_popup_on_key(zvp_ui_t *ui, uint32_t act_mask);
+
+/* ============================================================================
  * Shell 壳体与子页/工作台调度接口
  * ========================================================================== */
 void zvp_ui_shell_set_submode(zvp_ui_t *ui, bool in_subpage);
@@ -272,6 +392,11 @@ lv_obj_t *zvp_ui_aspect_workbench_initial_focus(void);
 bool      zvp_ui_aspect_workbench_on_key(zvp_ui_t *ui, zvp_runtime_t *rt, uint32_t act_mask);
 void      zvp_ui_aspect_format_summary(const zvp_runtime_t *rt, char *buf, size_t cap,
                                        bool *out_active);
+void      zvp_ui_aspect_toggle_enable(zvp_runtime_t *rt, const char *src);
+void      zvp_ui_aspect_cycle_preset(zvp_runtime_t *rt, int step, const char *src);
+void      zvp_ui_aspect_cycle_style(zvp_runtime_t *rt, int step, const char *src);
+void      zvp_ui_aspect_cycle_guide(zvp_runtime_t *rt, int step, const char *src);
+void      zvp_ui_aspect_cycle_par(zvp_runtime_t *rt, int step, const char *src);
 void      zvp_ui_aspect_sync_overlay(zvp_ui_t *ui, const zvp_runtime_t *rt);
 void      zvp_ui_aspect_workbench_reset_state(void);
 #endif
@@ -387,6 +512,10 @@ void zvp_ui_rack_fmt_dist(int32_t fd, bool valid, char *buf, size_t cap);
 void zvp_ui_overlay_rack_build(zvp_ui_t *ui, lv_obj_t *scr);
 void zvp_ui_overlay_rack_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt);
 void zvp_ui_overlay_rack_sync(zvp_ui_t *ui, bool show_rack);
+void zvp_ui_abz_fmt_mag(int32_t mag_x100, bool valid, char *buf, size_t cap);
+void zvp_ui_overlay_abz_build(zvp_ui_t *ui, lv_obj_t *scr);
+void zvp_ui_overlay_abz_refresh(zvp_ui_t *ui, const zvp_runtime_t *rt);
+void zvp_ui_overlay_abz_sync(zvp_ui_t *ui, bool show_abz);
 #endif
 
 /* 右上角温度浮窗（机身/电池）及左下角滤镜名浮窗，极简无边框按需重绘 */
