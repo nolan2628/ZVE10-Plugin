@@ -2,6 +2,7 @@
 #include <errno.h>
 #include "zvp_module.h"
 #include "zvp_runtime.h"
+#include "zvp_dcim_scan.h"
 #include <stdio.h>
 #if ZVP_FEAT_PB_FOCUS
 #include "zvp_pb_focus.h"
@@ -2267,7 +2268,21 @@ static int hw_list_dir_jpgs(const char *rel_dir, char (*out_paths)[ZVP_DEXP_PATH
 
 int zvp_hw_list_jpgs(char (*out_paths)[ZVP_DEXP_PATH_MAX], int max_cnt)
 {
-    return hw_list_dir_jpgs("DCIM/100MSDCF", out_paths, max_cnt);
+    /* Issue #209：文件夹名“日期型”时照片不在 100MSDCF，需扫描 DCIM 下全部子目录 */
+    if (!out_paths || max_cnt <= 0) return 0;
+    pb_fsys_mounts_t fn_m = (pb_fsys_mounts_t)dlsym(RTLD_DEFAULT, "Fsys_GetMountDrives");
+    zvp_dcim_find_ops_t ops;
+    ops.find_first = (pb_fsys_first_t)dlsym(RTLD_DEFAULT, "Fsys_FindFirst");
+    ops.find_next  = (pb_fsys_next_t)dlsym(RTLD_DEFAULT, "Fsys_FindNext");
+    if (!ops.find_first || !ops.find_next) return 0;
+    void *fi = calloc(1u, ZVP_DCIM_SCAN_FIND_BUF_SIZE);
+    if (!fi) return 0;
+    uint32_t mounts = fn_m ? fn_m() : 1u;
+    zvp_hal_fsys_io_lock();
+    int n = zvp_dcim_list_jpgs(&ops, mounts, fi, out_paths, max_cnt);
+    zvp_hal_fsys_io_unlock();
+    free(fi);
+    return n;
 }
 
 int zvp_hw_list_dexp_jpgs(char (*out_paths)[ZVP_DEXP_PATH_MAX], int max_cnt)

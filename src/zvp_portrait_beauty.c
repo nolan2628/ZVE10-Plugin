@@ -41,20 +41,48 @@ static pb_note_slot_t s_write_note;
 static pb_note_slot_t s_open_note;
 static volatile uint32_t s_note_gen = 0u;
 
+static bool pb_is_sep(char c)
+{
+    return c == '/' || c == '\\';
+}
+
+static bool pb_seg_ieq(const char *p, size_t len, const char *lit)
+{
+    for (size_t i = 0u; i < len; ++i) {
+        char a = p[i], b = lit[i];
+        if (a >= 'a' && a <= 'z') a = (char)(a - 'a' + 'A');
+        if (b >= 'a' && b <= 'z') b = (char)(b - 'a' + 'A');
+        if (a != b) return false;
+    }
+    return true;
+}
+
 static bool pb_is_dcim_jpg(const char *path)
 {
     if (!path || path[0] == '\0') return false;
     size_t n = strlen(path);
     if (n < 9u || n >= ZVP_PB_PATH_MAX) return false;
-    if (path[1] != ':' || path[2] != '/') return false;
-    /* 排除我们自己写的目录，防递归触发拍后自动美化 */
-    if (strstr(path, "/ZVP/") != NULL || strstr(path, "\\ZVP\\") != NULL) return false;
-    if (strstr(path, "DCIM") == NULL && strstr(path, "dcim") == NULL) return false;
     const char *ext = path + n - 4u;
-    if (ext[0] != '.') return false;
-    return (tolower((unsigned char)ext[1]) == 'j' &&
-            tolower((unsigned char)ext[2]) == 'p' &&
-            tolower((unsigned char)ext[3]) == 'g');
+    if (ext[0] != '.' || tolower((unsigned char)ext[1]) != 'j' ||
+        tolower((unsigned char)ext[2]) != 'p' || tolower((unsigned char)ext[3]) != 'g') {
+        return false;
+    }
+    /* 同时兼容 Sony PrFILE2 反斜杠路径（如 B:\DCIM\20270102\DSC00001.JPG）与正斜杠路径；
+     * 按完整目录段匹配 DCIM（Issue #209 日期命名子目录），并排除 ZVP 目录段防递归触发 */
+    bool in_dcim = false;
+    size_t seg = 0u;
+    for (size_t i = 0u; i <= n; ++i) {
+        if (i < n && !pb_is_sep(path[i])) continue;
+        size_t sl = i - seg;
+        if (i < n && sl == 3u && pb_seg_ieq(path + seg, sl, "ZVP")) {
+            return false;
+        }
+        if (i < n && sl == 4u && pb_seg_ieq(path + seg, sl, "DCIM")) {
+            in_dcim = true;
+        }
+        seg = i + 1u;
+    }
+    return in_dcim;
 }
 
 static void pb_slot_write(pb_note_slot_t *slot, const char *path)
@@ -64,7 +92,7 @@ static void pb_slot_write(pb_note_slot_t *slot, const char *path)
     __atomic_store_n(&slot->seq, s + 1u, __ATOMIC_RELEASE);
     size_t i = 0u;
     for (; i + 1u < sizeof(slot->path) && path[i] != '\0'; ++i) {
-        slot->path[i] = path[i];
+        slot->path[i] = (path[i] == '\\') ? '/' : path[i]; /* 归一化为正斜杠供读盘与输出拼接 */
     }
     slot->path[i] = '\0';
     __atomic_store_n(&slot->gen, __atomic_add_fetch(&s_note_gen, 1u, __ATOMIC_RELAXED), __ATOMIC_RELEASE);
@@ -198,6 +226,8 @@ int zvp_pb_build_output_path(const char *src_path,
     const char *dir = use_b ? ZVP_PB_DIR_B : ZVP_PB_DIR_A;
 
     const char *slash = strrchr(src_path, '/');
+    const char *bslash = strrchr(src_path, '\\');
+    if (bslash && (!slash || bslash > slash)) slash = bslash;
     const char *base = slash ? (slash + 1) : src_path;
     char stem[64];
     size_t slen = 0u;
