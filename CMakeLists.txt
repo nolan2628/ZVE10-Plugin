@@ -276,6 +276,7 @@ set(ZVP_LOGIC_SOURCES
     src/zvp_recovery.c
     src/zvp_input_hook.c
     src/zvp_key_remap.c
+    src/zvp_dcim_scan.c
 )
 if(ZVP_EFF_FEAT_WIFI5G)
     list(APPEND ZVP_LOGIC_SOURCES src/zvp_wifi5g.c)
@@ -653,6 +654,15 @@ if(ZVP_BUILD_HOST_TESTS)
     target_compile_definitions(test_zvp_key_remap PRIVATE ZVP_HOST_TEST=1 ${ZVP_FEAT_DEFS})
     target_compile_options(test_zvp_key_remap PRIVATE -Wall -Wextra -Werror)
     add_test(NAME zvp_key_remap_tests COMMAND test_zvp_key_remap)
+
+    add_executable(test_zvp_dcim_scan
+        tests/test_zvp_dcim_scan.c
+        src/zvp_dcim_scan.c
+    )
+    target_include_directories(test_zvp_dcim_scan PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(test_zvp_dcim_scan PRIVATE ZVP_HOST_TEST=1)
+    target_compile_options(test_zvp_dcim_scan PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME zvp_dcim_scan_tests COMMAND test_zvp_dcim_scan)
 
     if(ZVP_EFF_FEAT_ZOOM_LEVER)
         add_executable(test_zvp_mode_dial_driver

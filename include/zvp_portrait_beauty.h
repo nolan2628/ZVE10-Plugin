@@ -145,7 +145,7 @@ bool zvp_pb_face_from_stock(uint16_t frame_w, uint16_t frame_h,
                             uint16_t lex, uint16_t ley, uint16_t rex, uint16_t rey,
                             uint8_t is_eye, zvp_pb_face_t *out);
 
-/* 预览工作台：扫描 DCIM 下的 JPG 列表（按时间/文件名降序，最多 max_cnt 张，零解码） */
+/* 预览工作台：扫描 DCIM 下全部子目录（100MSDCF 或日期命名目录）的 JPG 列表（按时间/文件名降序，最多 max_cnt 张，零解码） */
 int zvp_pb_list_jpgs(char (*out_paths)[ZVP_PB_PATH_MAX], int max_cnt);
 
 /* 预览工作台：同步读取当前/最新照片缩略图（等比 <= max_w x max_h，RGB888） */

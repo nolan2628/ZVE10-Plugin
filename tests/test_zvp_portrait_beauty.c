@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* 构造一张 240x180 的合成人像图：灰蓝背景 + 椭圆肤色脸 + 斑点噪声 + 油光高光 + 两只深色眼睛 + 嘴唇 */
 static uint8_t *make_synth_portrait(int w, int h)
@@ -105,6 +106,124 @@ static void test_output_path(void)
     assert(zvp_pb_build_output_path("B:/DCIM/100MSDCF/DSC00001.JPG", NULL,
                                     dir, sizeof(dir), path, sizeof(path), name, sizeof(name)) == 0);
     assert(strcmp(dir, "B:/ZVP/BEAUTY") == 0);
+
+    /* Issue #209: 日期命名目录 + Sony PrFILE2 反斜杠路径取纯文件名作输出 stem */
+    assert(zvp_pb_build_output_path("B:\\DCIM\\20270102\\DSC00012.JPG", NULL,
+                                    dir, sizeof(dir), path, sizeof(path), name, sizeof(name)) == 0);
+    assert(strcmp(dir, "B:/ZVP/BEAUTY") == 0);
+    assert(strcmp(name, "DSC00012_BTY.JPG") == 0);
+    assert(strcmp(path, "B:/ZVP/BEAUTY/DSC00012_BTY.JPG") == 0);
+}
+
+static uint8_t *s_auto_src_jpg = NULL;
+static size_t s_auto_src_jpg_len = 0u;
+static int s_auto_write_calls = 0;
+static char s_auto_last_write_dir[128] = { 0 };
+static char s_auto_last_write_path[ZVP_PB_PATH_MAX] = { 0 };
+static char s_auto_last_log[640] = { 0 };
+
+static int auto_fake_read_sd(const char *path, size_t offset, void *buf,
+                             size_t len, size_t *out_len)
+{
+    if (!path || !buf || !out_len || !s_auto_src_jpg) return -1;
+    if (offset >= s_auto_src_jpg_len) {
+        *out_len = 0u;
+        return 0;
+    }
+    size_t avail = s_auto_src_jpg_len - offset;
+    size_t n = (len < avail) ? len : avail;
+    memcpy(buf, s_auto_src_jpg + offset, n);
+    *out_len = n;
+    return 0;
+}
+
+static int auto_fake_write_sd(const char *dir, const char *path, const void *buf, size_t len)
+{
+    if (!dir || !path || !buf || len == 0u) return -1;
+    s_auto_write_calls++;
+    snprintf(s_auto_last_write_dir, sizeof(s_auto_last_write_dir), "%s", dir);
+    snprintf(s_auto_last_write_path, sizeof(s_auto_last_write_path), "%s", path);
+    return 0;
+}
+
+static int auto_fake_mkdir(const char *path)
+{
+    return (path && path[0]) ? 0 : -1;
+}
+
+static void auto_fake_log(const char *msg)
+{
+    if (msg && strstr(msg, "[pbeauty] ") != NULL && strstr(msg, "rc=") != NULL) {
+        snprintf(s_auto_last_log, sizeof(s_auto_last_log), "%s", msg);
+    }
+}
+
+static bool wait_auto_job_idle(void)
+{
+    for (int i = 0; i < 500; ++i) {
+        zvp_pb_status_t st;
+        zvp_pb_get_status(&st);
+        if (!st.busy) return true;
+        usleep(10000u);
+    }
+    return false;
+}
+
+/* Issue #209: 拍后自动美化在日期命名目录 / PrFILE2 反斜杠路径下必须捕获写盘路径并出图，
+ * 且自身输出目录 ZVP/BEAUTY 绝不递归触发。 */
+static void test_auto_after_date_folder(void)
+{
+    int w = 640, h = 480;
+    uint8_t *rgb = make_synth_portrait(w, h);
+    assert(s_auto_src_jpg == NULL);
+    assert(zvp_dexp_encode_jpeg(rgb, w, h, 92, 420, NULL, 0,
+                                &s_auto_src_jpg, &s_auto_src_jpg_len) == 0);
+    free(rgb);
+    assert(s_auto_src_jpg_len > 4096u);
+
+    zvp_pb_ops_t ops;
+    memset(&ops, 0, sizeof(ops));
+    ops.read_sd_range = auto_fake_read_sd;
+    ops.write_sd_file = auto_fake_write_sd;
+    ops.mkdir = auto_fake_mkdir;
+    ops.log_msg = auto_fake_log;
+
+    zvp_pb_init(&ops);
+    zvp_pb_set_auto_after(true);
+
+    /* 1. PrFILE2 反斜杠路径 + 日期命名子目录 */
+    zvp_pb_note_jpg_write("B:\\DCIM\\20270102\\DSC00012.JPG", 6);
+    assert(zvp_pb_tick(1000u) == false); /* 记录待处理，等待静默期 */
+    assert(zvp_pb_tick(1000u + ZVP_PB_AUTO_QUIET_MS) == true);
+    assert(wait_auto_job_idle());
+    zvp_pb_status_t st;
+    zvp_pb_get_status(&st);
+    assert(st.state == ZVP_PB_DONE);
+    assert(st.last_rc == 0);
+    assert(strcmp(st.last_src_path, "B:/DCIM/20270102/DSC00012.JPG") == 0);
+    assert(strcmp(st.last_out_name, "DSC00012_BTY.JPG") == 0);
+    assert(strcmp(st.last_out_path, "B:/ZVP/BEAUTY/DSC00012_BTY.JPG") == 0);
+    assert(s_auto_write_calls == 1);
+    assert(strcmp(s_auto_last_write_dir, "B:/ZVP/BEAUTY") == 0);
+    assert(strcmp(s_auto_last_write_path, "B:/ZVP/BEAUTY/DSC00012_BTY.JPG") == 0);
+    assert(strstr(s_auto_last_log, "B:/DCIM/20270102/DSC00012.JPG -> B:/ZVP/BEAUTY/DSC00012_BTY.JPG rc=0") != NULL);
+
+    /* 2. 非 DCIM 段、非 JPG、mode 非写、插件自身 ZVP 输出目录均不触发 */
+    zvp_pb_note_jpg_write("B:/DCIMX/20270102/DSC00013.JPG", 6);
+    zvp_pb_note_jpg_write("B:/DCIM/20270102/DSC00013.ARW", 6);
+    zvp_pb_note_jpg_write("B:\\DCIM\\20270102\\DSC00013.JPG", 1); /* 只读打开 */
+    zvp_pb_note_jpg_write("B:/ZVP/BEAUTY/DSC00012_BTY.JPG", 6);
+    zvp_pb_note_jpg_write("B:\\ZVP\\BEAUTY\\DSC00012_BTY2.JPG", 6);
+    assert(zvp_pb_tick(10000u) == false);
+    assert(zvp_pb_tick(10000u + ZVP_PB_AUTO_QUIET_MS * 4u) == false);
+    assert(wait_auto_job_idle());
+    assert(s_auto_write_calls == 1);
+
+    zvp_pb_set_auto_after(false);
+    zvp_pb_shutdown();
+    free(s_auto_src_jpg);
+    s_auto_src_jpg = NULL;
+    s_auto_src_jpg_len = 0u;
 }
 
 static void test_detect_and_effects(void)
@@ -424,6 +543,7 @@ int main(void)
     test_list_jpgs();
     test_uyvy_convert();
     test_uyvy_beauty_inplace();
+    test_auto_after_date_folder();
     printf("[OK] test_zvp_portrait_beauty passed\n");
     return 0;
 }
